@@ -9,7 +9,7 @@ import shapely as geo
 
 from brochure import PARK, ROAD, artwork, printing
 from convert import log, parts, require, rings
-from plain_pdf import ID
+from plain_pdf import ID, printed_total
 
 # Both "30 x 40 ft" and "30×40 · 1,200" occur on the same plan. For
 # unitless pairs only inherit units from an exact, unambiguous printed key.
@@ -51,6 +51,8 @@ def filled_plan(page, operations, sheet):
         row = {}
         if len(ids) == 1:
             row["number"] = ids[0]
+        elif ids:
+            row["numberIssue"] = "Multiple numbers in this outline"
         if len(sizes) == 1:
             m = sizes[0]
             pair = float(m[1]), float(m[2])
@@ -67,20 +69,21 @@ def filled_plan(page, operations, sheet):
     for p, row in lots:
         if p.intersection(land).length > 0 or any(
             p.intersection(lots[i][0]).length > 0
-            for i in neighbours.query(p, predicate="touches")
+            for i in neighbours.query(p, predicate="intersects") if lots[i][0] is not p
         ):
             plots.append((p, row))
     numbers = Counter(r["number"] for _, r in plots if "number" in r)
-    require(len(numbers) >= 2, "Insufficient numbered filled plots.")
+    require(sum(numbers.values()) >= 2, "Insufficient numbered filled plots.")
     for _, row in plots:
         if numbers[row.get("number")] > 1:
+            row["numberIssue"] = f"Duplicate number {row['number']} in PDF"
             del row["number"]
 
     built = geo.union_all([p for p, _ in plots])
-    require(
-        abs(built.area - sum(p.area for p, _ in plots)) < 0.001,
-        "Overlapping filled plots.",
-    )
+    # A partial overlap can be inspected in 3D. A nested fill may instead
+    # be a label background or a frame, so keep rejecting ambiguous nesting.
+    for p, _ in plots:
+        require(len(neighbours.query(p, predicate="covers")) == 1, "Nested filled outlines.")
     # Merge text backplates with the surfaces beneath them. Only retain
     # labelled land connected to the lots, never a detached public road.
     roads = [p for p in parts(geo.union_all(roads)) if p.intersects(built)]
@@ -121,6 +124,7 @@ def filled_plan(page, operations, sheet):
     log.info("filled plots=%d roads=%d parks=%d", len(plots), len(roads), len(parks))
     return {
         "plain": True, "scale": None, "total": None, "site": [shape(site)],
+        "printedTotal": printed_total(t for t, _, _ in labels),
         "plots": [dict(row, shape=shape(p)) for p, row in plots],
         "roads": [shape(p) for p in roads], "parks": [shape(p) for p in parks],
         "other": [],

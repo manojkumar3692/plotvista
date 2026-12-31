@@ -14,6 +14,20 @@ SIZE = re.compile(
 )
 
 
+def printed_total(texts):
+    """Only use an explicit plot count, never the highest number in a row."""
+    values = {
+        int(match[1] or match[2])
+        for text in texts
+        for match in re.finditer(
+            r"(?<![\d.,])\b(\d{1,5})\s+(?:residential\s+)?plots\b"
+            r"|\btotal\s+(?:no\.?\s+of\s+)?plots\s*[:=-]\s*(\d{1,5})\b",
+            text, re.I,
+        )
+    }
+    return values.pop() if len(values) == 1 else None
+
+
 def project(matrix, x, y):
     a, b, c, d, tx, ty = matrix
     return (a * x + c * y + tx, b * x + d * y + ty)
@@ -127,15 +141,15 @@ def existing_plan(page, operations, clips, sheet):
                 raise
             log.info("brochure rejected=%s fallback=plain-grid", primary)
             try:
-                return grid_plan(page, operations)
+                return grid_plan(page, operations, sheet)
             except Skip as fallback:
                 log.info("plain-grid rejected=%s", fallback)
                 raise primary from None
     log.info("reader=plain-grid")
-    return grid_plan(page, operations)
+    return grid_plan(page, operations, sheet)
 
 
-def grid_plan(page, operations):
+def grid_plan(page, operations, sheet):
     lines = strokes(operations)
     net = geo.union_all(lines, grid_size=0.001)
     polys, cuts, dangles, invalid = geo.polygonize_full(geo.get_parts(net))
@@ -167,6 +181,12 @@ def grid_plan(page, operations):
             )
         )
 
+    if sheet is not None and page.mediabox == page.cropbox:
+        box = page.mediabox
+        sheet["projection"] = (
+            float(box.width), float(box.height),
+            (x + X) / 2 - float(box.left), float(box.top) - (y + Y) / 2, 1 / scale,
+        )
     tree = geo.STRtree(cells)
     numbers = defaultdict(list)
     sizes = defaultdict(list)
@@ -188,8 +208,9 @@ def grid_plan(page, operations):
                 ([float(measure[1]), float(measure[2])], measure[3].lower())
             )
 
+    text = ""
     try:
-        page.extract_text(visitor_text=visit)
+        text = page.extract_text(visitor_text=visit)
     except (ValueError, TypeError, KeyError, IndexError):
         numbers.clear()
         sizes.clear()
@@ -199,12 +220,18 @@ def grid_plan(page, operations):
         row = {"shape": shape(c)}
         if len(numbers[i]) == 1 and counts[numbers[i][0]] == 1:
             row["number"] = numbers[i][0]
+        elif numbers[i]:
+            row["numberIssue"] = (
+                f"Duplicate number {numbers[i][0]} in PDF" if len(numbers[i]) == 1
+                else "Multiple numbers in this outline"
+            )
         if len(sizes[i]) == 1:
             row["size"], row["unit"] = sizes[i][0]
             row["method"] = "text"
         plots.append(row)
     return {
         "plain": True,
+        "printedTotal": printed_total([text]),
         "site": [shape(site)],
         "plots": plots,
         "scale": None,

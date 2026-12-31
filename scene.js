@@ -753,7 +753,7 @@ export function start(host, plan, select, viewChange) {
   el.addEventListener('pointerdown', down);
   el.addEventListener('pointerup', up);
   return {
-    update(records, admin) {
+    update(records, admin, issues) {
       rows = records;
       adminView = admin;
       let changed = false;
@@ -766,7 +766,10 @@ export function start(host, plan, select, viewChange) {
         if (kind !== 2) raised.add(r.row.uid);
         else raised.delete(r.row.uid);
         const { label } = labelled[i];
-        if (label.textContent !== r.label) label.textContent = r.label;
+        const flagged = admin && issues?.has(r.row.uid);
+        const text = r.label || (flagged ? r.ref : '');
+        if (label.textContent !== text) label.textContent = text;
+        label.classList.toggle('flagged', !!flagged);
         label.classList.toggle('good', kind !== 2);
       }
       if (changed) renderer.shadowMap.needsUpdate = true;

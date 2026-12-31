@@ -1753,3 +1753,103 @@ dialog.interest {
   color: var(--teal);
   font-weight: 600;
 }
+
+/* Admin-only review markers leave the plot and availability colours intact. */
+.hasWarnings {
+  position: relative;
+}
+.hasWarnings::after,
+.number.flagged::after {
+  content: '';
+  position: absolute;
+  right: -4px;
+  top: -4px;
+  width: 8px;
+  height: 8px;
+  background: #f2a52e;
+  border: 1px solid #fffbea;
+  border-radius: 50%;
+}
+.number.flagged::after {
+  width: 5px;
+  height: 5px;
+  top: -2px;
+  right: -6px;
+  border-color: #754519;
+}
+button.warningLink,
+.issueNote {
+  color: #75400e;
+  background: #fff3d9;
+  border: 1px solid #e8c687;
+  line-height: 1.4;
+  text-align: left;
+}
+button.warningLink:hover,
+button.issueNote:hover {
+  background: #ffe8b6;
+}
+.warningLink b {
+  background: #965015;
+  color: white;
+  text-align: center;
+  border-radius: 100%;
+  flex: none;
+  width: 16px;
+}
+.searchbox .warningLink + button.quick {
+  display: flex;
+  margin-top: 6px;
+}
+.issueNote {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  margin: 10px 0;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.alignmentStatus {
+  margin: 8px 0 12px;
+}
+.issueFilters {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin: 16px 0 10px;
+}
+.issueFilters button {
+  background: #edf0e9;
+  font-size: 12px;
+  padding: 6px 9px;
+}
+.issueFilters [aria-pressed=true] {
+  color: white;
+  background: var(--teal);
+}
+.issueRows {
+  margin-top: 10px;
+  max-height: 40dvh;
+  overflow-y: auto;
+}
+.issueRows button {
+  width: 100%;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 11px 6px;
+  justify-content: space-between;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.issueRows button:hover {
+  background: #f3f5ef;
+}
+.issueRows small {
+  margin-top: 3px;
+}
+.issueRows svg, .issueNote svg {
+  width: 16px;
+  flex: none;
+}

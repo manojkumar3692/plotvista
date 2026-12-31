@@ -9,6 +9,7 @@ import {
   watchAccount,
 } from './projects.jsx';
 import { start } from './scene.js';
+import { overlapMap, validate } from './validation.js';
 import { homes, soldHome } from './houses.js';
 import { prepareInterest, sendInterest } from './interest.cjs';
 import {
@@ -742,6 +743,46 @@ function WalkPad({ move }) {
   );
 }
 
+function Issues({ report, records, show }) {
+  const [filter, setFilter] = useState('All');
+  const rows = records.filter(r => report.issues.has(r.row.uid));
+  const filters = [
+    ['All', rows],
+    ['Number', rows.filter(r => !r.number || report.duplicates.has(r.ref))],
+    ['Size', rows.filter(r => !r.size)],
+    ['Outline', rows.filter(r => r.row.pdfMismatch || report.overlaps.has(r.row.uid))],
+  ];
+  const filtered = filters.find(([name]) => name === filter)[1];
+  return (
+    <div className="issueList">
+      <h2>Layout warnings</h2>
+      <small>Only admins see these checks. You can publish with warnings.</small>
+      {report.general.map(note => <div className="issueNote" key={note}>{note}</div>)}
+      {rows.length > 0 && <>
+        <div className="issueFilters">
+          {filters.map(([name, items]) => items.length > 0 && (
+            <button key={name} aria-pressed={name === filter} onClick={() => setFilter(name)}>
+              {name} · {items.length}
+            </button>
+          ))}
+        </div>
+        <small>Select a boundary to inspect it in the model.</small>
+        <div className="issueRows" key={filter}>
+          {filtered.map(r => (
+            <button key={r.row.uid} onClick={() => show(r.row)}>
+              <span>
+                <strong>{r.label ? 'Plot ' + r.label + ' · ' : ''}{r.ref}</strong>
+                <small>{report.issues.get(r.row.uid).join(' · ')}</small>
+              </span>
+              <Icon name="right" />
+            </button>
+          ))}
+        </div>
+      </>}
+    </div>
+  );
+}
+
 function App() {
   const [preview, setPreview] = useState(null);
   const [settings, setSettings] = useState(() => ({
@@ -771,6 +812,16 @@ function App() {
     viewer = useRef(null),
     dialog = useRef(null);
   const records = React.useMemo(() => recordsFor(data, edits), [data, edits]);
+  const overlaps = React.useMemo(() => editable && overlapMap(data.plots), [data]);
+  const report = React.useMemo(
+    () => editable ? validate(data, records, overlaps) : null,
+    [records, overlaps]
+  );
+  const flagged = editable && (report.issues.size > 0 || report.general.length > 0);
+  const summary = flagged && [
+    report.issues.size && report.issues.size + (report.issues.size === 1 ? ' plot' : ' plots'),
+    report.general.length && report.general.length + (report.general.length === 1 ? ' site warning' : ' site warnings'),
+  ].filter(Boolean).join(' · ');
   const lookup = React.useMemo(
     () => new Map(records.filter((r) => r.shownNumber).map((r) => [plotLookup(r.shownNumber), r])),
     [records]
@@ -870,8 +921,8 @@ function App() {
     viewer.current?.settings(settings);
   }, [settings]);
   useEffect(() => {
-    viewer.current?.update(records, editable);
-  }, [records]);
+    viewer.current?.update(records, editable, report?.issues);
+  }, [records, report]);
   useEffect(() => {
     if (panel) dialog.current?.showModal();
     else dialog.current?.close();
@@ -918,6 +969,7 @@ function App() {
     create: 'New project',
     publish: 'Publishing',
     list: editable ? 'Plan check' : 'Plot directory',
+    issues: 'Plan check',
   };
   function closePanel() {
     if (!busy) setPanel(false);
@@ -987,7 +1039,7 @@ function App() {
             </button>
           )}
           <button
-            className="check"
+            className={'check' + (flagged ? ' hasWarnings' : '')}
             aria-label={editable ? 'Plan check' : 'Browse plots'}
             title={editable ? 'Plan check' : 'Browse plots'}
             onClick={() => setPanel('list')}
@@ -1151,6 +1203,12 @@ function App() {
                 />
               </div>
               <Details current={current} lookup={lookup} />
+              {editable && report.issues.has(current.row.uid) && (
+                <button className="issueNote" onClick={() => setPanel('issues')}>
+                  <span>{report.issues.get(current.row.uid).join(' · ')}</span>
+                  <Icon name="right" />
+                </button>
+              )}
               {!editable && (
                 <HomeChoices
                   selected={preview || (sold && mode !== 'Plan' ? soldHome(current.row) : null)}
@@ -1194,10 +1252,17 @@ function App() {
               </div>
             </article>
           ) : (
-            <button className="quick" onClick={() => show(sample.row)}>
-              <Icon name="eye" />
-              {sample.label ? 'Inspect plot ' + sample.label : 'Inspect unnumbered plot'}
-            </button>
+            <>
+              {flagged && !missing && (
+                <button className="quick warningLink" onClick={() => setPanel('issues')}>
+                  <b>!</b> Review {summary}
+                </button>
+              )}
+              <button className="quick" onClick={() => show(sample.row)}>
+                <Icon name="eye" />
+                {sample.label ? 'Inspect plot ' + sample.label : 'Inspect unnumbered plot'}
+              </button>
+            </>
           )}
         </div>
         <div className="rail">
@@ -1295,7 +1360,9 @@ function App() {
               onClick={closePanel}
             />
           </div>
-          {panel === 'projects' && project ? (
+          {panel === 'issues' && editable ? (
+            <Issues report={report} records={records} show={show} />
+          ) : panel === 'projects' && project ? (
             <Projects project={project} onCreate={() => setPanel('create')} />
           ) : panel === 'create' && project ? (
             <NewProject onBack={() => setPanel('projects')} busy={busy} setBusy={setBusy} />
@@ -1395,6 +1462,17 @@ function App() {
           ) : (
             <>
               <h2>{records.length} plot outlines</h2>
+              {editable && (flagged ? (
+                <button className="issueNote" onClick={() => setPanel('issues')}>
+                  <span>Review {summary}</span><Icon name="right" />
+                </button>
+              ) : <small>No layout warnings detected.</small>)}
+              {editable && !data.raster && (
+                <small className="alignmentStatus">
+                  {data.alignmentChecked ? 'Outlines sampled against the PDF.' : 'Automatic PDF alignment check unavailable.'}
+                  {data.reference && ' Select a plot to compare it with the original.'}
+                </small>
+              )}
               {caution && (
                 <p role="alert">
                   {caution}. {mismatch ? 'The plan lists ' + data.total + ' plots. ' : ''}Review the

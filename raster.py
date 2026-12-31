@@ -133,6 +133,8 @@ def raster(data):
         row = {"shape": rings(shape)}
         if num and counts[num] == 1:
             row["number"] = num
+        elif num:
+            row["numberIssue"] = f"Duplicate number {num} in image"
         if cell in measured:
             row["size"], row["unit"] = measured[cell]
             row["method"] = "ocr"

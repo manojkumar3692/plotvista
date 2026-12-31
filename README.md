@@ -19,6 +19,14 @@ The React homepage and account pages require the Python server. The offline HTML
 
 The customer map uses green for Available, gold for Reserved, red for Sold and purple for On hold. Selecting a sold plot keeps it red and shows a Sold badge. Other selections turn orange. The admin map keeps its drawing review colors. **Admin** shows the availability counts. Saving a status never confirms an inferred number or size by itself.
 
+## Review warnings in 3D
+
+An amber dot on a plot label marks a warning. Unnumbered plots show their boundary reference. Select **Review** under the search field or open **Plan check** to filter by number, size or outline. Selecting a warning focuses the plot in the model. The details card explains the issue. You can publish immediately or make corrections in 3D. Customers do not receive the warning report.
+
+Checks include missing or suggested values, conflicting numbers, overlapping plots, and differences from an explicit printed plot count or recorded site area. Shared edges are allowed. A saved availability change leaves unresolved warnings visible. Existing rules for saving edits, including unique plot numbers, still apply.
+
+On new PDF imports with a comparison image, the importer samples contrast along plot outlines. This check can flag faint or shifted lines and cannot certify boundary accuracy. **Compare PDF** opens the source overlay when available. Older projects retain their original extraction data. Partial overlaps between individually filled lots can be reviewed in 3D. Files without usable geometry or with ambiguous nested outlines can still fail conversion.
+
 ## Explore in 3D
 
 Open a customer link or the standalone **customer.html** sample. In the sample, search for **33**, choose **Villa**, switch to **Street**, then try the moon and rain controls. The standalone sample starts with every plot available. Use a published project to see saved availability.

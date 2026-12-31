@@ -1,12 +1,19 @@
 """Filled-lot regressions and an optional independent check against the two-acre plan."""
 
 import os
+import io
+import tempfile
 import unittest
 from pathlib import Path
 
 import shapely as geo
 
-from convert import Skip, prepare
+from PIL import Image, ImageDraw
+
+from convert import prepare
+from plain_pdf import printed_total
+from projects import Projects, encode
+from reference import check_alignment
 from landscape import decorate
 from test_layout import vector_sheet
 
@@ -47,14 +54,46 @@ class FilledChecks(unittest.TestCase):
         self.assertEqual(len(rows), 3)
         self.assertEqual([r["number"] for r in rows if "number" in r], [11])
 
-    def test_overlapping_plots_are_not_imported(self):
-        with self.assertRaises(Skip):
-            prepare(example(overlap=True))
+    def test_partial_overlap_remains_inspectable_and_publishable(self):
+        plan = decorate(prepare(example(overlap=True, duplicate=True)))
+        self.assertEqual(len(plan["plots"]), 3)
+        a, b, _ = plan["plots"]
+        self.assertTrue(geo.Polygon(a["shape"][0]).overlaps(geo.Polygon(b["shape"][0])))
+        self.assertIn("Duplicate number 12", b["numberIssue"])
+        plan["printedTotal"] = 4
+        a["pdfMismatch"] = True
+        with tempfile.TemporaryDirectory() as folder:
+            store = Projects(Path(folder) / "warnings.sqlite3", {**plan, "title": "Demo"})
+            pid = store.create("Warnings", plan)
+            _, token = store.change(pid, "publish", {"version": 1})
+            public = store.public(token)
+            self.assertEqual(len(public["plan"]["plots"]), 3)
+            for field in ("numberIssue", "printedTotal", "pdfMismatch"):
+                self.assertNotIn(field, encode(public))
+                self.assertNotIn(field, encode(store.public(token, 1)))
+
+    def test_printed_count_needs_explicit_consistent_evidence(self):
+        self.assertEqual(printed_total(["Site: 40 plots, park", "Total no. of plots: 40"]), 40)
+        self.assertIsNone(printed_total(["Plot 100", "30 × 40 ft"]))
+        self.assertIsNone(printed_total(["40 plots", "Total plots: 41"]))
+
+    def test_shifted_boundary_is_flagged_against_pdf_image(self):
+        image = Image.new("L", (300, 200), 255)
+        ImageDraw.Draw(image).rectangle((20, 20, 120, 120), outline=0, width=3)
+        data = io.BytesIO()
+        image.save(data, "PNG")
+        aligned = {"shape": [[(20, 20), (120, 20), (120, 120), (20, 120)]]}
+        shifted = {"shape": [[(x + 150, y) for x, y in aligned["shape"][0]]]}
+        plan = {"plots": [aligned, shifted], "reference": dict(x=0, y=0, width=300, height=200)}
+        check_alignment(plan, data.getvalue())
+        self.assertNotIn("pdfMismatch", aligned)
+        self.assertTrue(shifted["pdfMismatch"])
 
     @unittest.skipUnless(os.getenv("TWO_ACRE_PLAN"), "Provide the 2-acre PDF")
     def test_two_acre_sheet(self):
         plan = decorate(prepare(Path(os.environ["TWO_ACRE_PLAN"]).read_bytes()))
         rows = plan["plots"]
+        self.assertEqual(plan["printedTotal"], 40)
         self.assertEqual(len(rows), 40)
         self.assertEqual(len({r["uid"] for r in rows}), 40)
         by_id = {r["number"]: r for r in rows}

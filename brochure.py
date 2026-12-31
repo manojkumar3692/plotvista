@@ -9,7 +9,7 @@ from statistics import median
 import shapely as geo
 
 from convert import log, parts, require, rings
-from plain_pdf import ID, compose, project
+from plain_pdf import ID, compose, printed_total, project
 
 PARK = re.compile(r"(?:park|open space|osr)", re.IGNORECASE)
 UTILITY = re.compile(
@@ -322,6 +322,7 @@ def brochure_plan(page, operations, sheet):
             plots.append((cell, row))
     for _, row in plots:
         if counts[row.get("number")] > 1:
+            row["numberIssue"] = f"Duplicate number {row['number']} in PDF"
             row.pop("number")
             row["review"] = "Duplicate number on the drawing. Verify this plot."
     require(2 <= len(plots) <= 1500, "No usable residential blocks found.")
@@ -375,6 +376,7 @@ def brochure_plan(page, operations, sheet):
         )
     return {
         "plain": True,
+        "printedTotal": printed_total(t for t, _, _ in labels),
         "scale": None,
         "total": None,
         "site": [shape(site)],
