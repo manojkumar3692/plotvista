@@ -4,7 +4,6 @@ import hashlib
 import hmac
 import re
 import secrets
-import sqlite3
 import threading
 import time
 
@@ -35,15 +34,16 @@ class Accounts:
         self.failures = {}
         self.sessions = {}
         with projects.connect() as db:
-            db.execute("""CREATE TABLE IF NOT EXISTS accounts (
-                username TEXT PRIMARY KEY, salt BLOB NOT NULL, verifier BLOB NOT NULL
-            )""")
+            if not projects.database_url:
+                db.execute("""CREATE TABLE IF NOT EXISTS accounts (
+                    username TEXT PRIMARY KEY, salt BLOB NOT NULL, verifier BLOB NOT NULL
+                )""")
             if not db.execute(
                 "SELECT 1 FROM accounts WHERE username='demo'"
             ).fetchone():
                 salt = secrets.token_bytes(16)
                 db.execute(
-                    "INSERT INTO accounts VALUES ('demo',?,?)",
+                    "INSERT INTO accounts VALUES ('demo',?,?) ON CONFLICT(username) DO NOTHING",
                     (salt, derive("123456789", salt)),
                 )
 
@@ -96,14 +96,12 @@ class Accounts:
             except UnicodeError as exc:
                 raise Problem(400, "Invalid password characters.") from exc
             if signup:
-                try:
-                    db.execute(
-                        "INSERT INTO accounts VALUES (?,?,?)", (name, salt, verifier)
-                    )
-                except sqlite3.IntegrityError as exc:
-                    raise Problem(
-                        409, "That username is taken. Try another or log in."
-                    ) from exc
+                inserted = db.execute(
+                    "INSERT INTO accounts VALUES (?,?,?) ON CONFLICT(username) DO NOTHING",
+                    (name, salt, verifier),
+                )
+                if inserted.rowcount == 0:
+                    raise Problem(409, "That username is taken. Try another or log in.")
             elif not row or not hmac.compare_digest(verifier, row["verifier"]):
                 self.failures[name] = (until, attempts + 1)
                 raise Problem(401, "Incorrect username or password.")

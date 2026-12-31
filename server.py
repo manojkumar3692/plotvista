@@ -178,6 +178,8 @@ class Customer(Handler):
 
 class Admin(Handler):
     def valid_host(self):
+        if hasattr(self.server, "backend_host"):
+            return self.headers.get("Host") in (self.server.backend_host, urlsplit(self.server.origin).netloc)
         return self.headers.get("Host") == f"{ADDRESS}:{self.server.server_port}"
 
     def meta(self, pid, version, token):
@@ -293,7 +295,7 @@ class Admin(Handler):
     def do_POST(self):
         if (
             not self.valid_host()
-            or self.headers.get("Origin") != "http://" + self.headers["Host"]
+            or self.headers.get("Origin") != getattr(self.server, "admin_origin", "http://" + self.headers.get("Host", ""))
             or self.headers.get("X-Plan-Check") != "1"
         ):
             return self.reply(403, {"error": "Use the local editor."})
@@ -313,6 +315,8 @@ class Admin(Handler):
                 header = accounts.authenticate(
                     self.payload(), self.path.endswith("/signup"), cookie
                 )
+            if hasattr(self.server, "admin_origin"):
+                header += "; Secure"
             return self.reply(200, {"ok": True}, headers={"Set-Cookie": header})
         user = self.current()
         if not user:
@@ -340,7 +344,17 @@ class Admin(Handler):
         self.reply(200, self.meta(pid, version, token))
 
 
+class HostedAdmin(Admin):
+    def get(self):
+        if self.path == "/healthz":
+            return self.reply(200, {"ok": True})
+        if self.path.startswith("/p/") and self.valid_host():
+            return Customer.get(self)
+        return super().get()
+
+
 def main():
+    from database_config import database_url
     logging.basicConfig()
     logging.getLogger("plotvista.pdf").setLevel(logging.INFO)
     host, origin = public_config()
@@ -350,6 +364,18 @@ def main():
     second = json.loads((ROOT / "siruvani.json").read_bytes())
     if shell.count(b"__PROJECT_STATE__") != 1 or home.count(b"__HOME_STATE__") != 1:
         raise RuntimeError("Rebuild the viewer using npm run build.")
+    if os.getenv("RENDER") == "true":
+        if not os.getenv("PLOT_DATABASE_URL") or not origin.startswith("https://"):
+            raise RuntimeError("Set PLOT_DATABASE_URL and PLOT_PUBLIC_ORIGIN on Render.")
+        with ThreadingHTTPServer(("0.0.0.0", int(os.environ["PORT"])), HostedAdmin) as service:
+            service.admin_origin = service.origin = origin
+            service.backend_host = os.environ["RENDER_EXTERNAL_HOSTNAME"]
+            service.projects = Projects(None, example, [second], database_url=database_url())
+            service.accounts = Accounts(service.projects)
+            service.viewers = PlotViewers()
+            service.example, service.home, service.shell = example, home, shell
+            service.serve_forever()
+        return
     with (
         ThreadingHTTPServer((ADDRESS, ADMIN_PORT), Admin) as admin,
         ThreadingHTTPServer((host, VIEW_PORT), Customer) as viewer,
@@ -358,6 +384,7 @@ def main():
             Path(os.environ.get("PLOT_DB", ROOT / "data" / "projects.sqlite3")),
             example,
             [second],
+            database_url=database_url(),
         )
         admin.accounts = Accounts(admin.projects)
         admin.home = home

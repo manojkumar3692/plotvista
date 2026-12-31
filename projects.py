@@ -109,31 +109,38 @@ def validate_edit(value):
 
 
 class Projects:
-    def __init__(self, path, example, additional=()):
+    def __init__(self, path, example, additional=(), *, database_url=None):
         self.path = path
-        path.parent.mkdir(parents=True, exist_ok=True)
+        self.database_url = database_url
+        if not database_url:
+            path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            db.execute("""CREATE TABLE IF NOT EXISTS projects (
-                id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, count INTEGER NOT NULL,
-                updated INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1,
-                token TEXT UNIQUE, edits TEXT NOT NULL DEFAULT '{}', plan TEXT NOT NULL
-            )""")
-            # The previous release had one local workspace. Preserve its project
-            # IDs, changes and publication tokens during the one-time upgrade.
-            if "owner" not in {
-                column[1] for column in db.execute("PRAGMA table_info(projects)")
-            }:
-                db.execute(
-                    "ALTER TABLE projects ADD COLUMN owner TEXT NOT NULL DEFAULT 'demo'"
-                )
+            if database_url:
+                from postgres_store import initialize
+                initialize(db)
+            else:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute("""CREATE TABLE IF NOT EXISTS projects (
+                    id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, count INTEGER NOT NULL,
+                    updated INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+                    token TEXT UNIQUE, edits TEXT NOT NULL DEFAULT '{}', plan TEXT NOT NULL
+                )""")
+                # The previous release had one local workspace. Preserve its project
+                # IDs, changes and publication tokens during the one-time upgrade.
+                if "owner" not in {
+                    column[1] for column in db.execute("PRAGMA table_info(projects)")
+                }:
+                    db.execute(
+                        "ALTER TABLE projects ADD COLUMN owner TEXT NOT NULL DEFAULT 'demo'"
+                    )
             db.execute(
                 "CREATE INDEX IF NOT EXISTS by_owner ON projects(owner,updated DESC)"
             )
             existing = {
-                r[0]
+                r["doc_id"]
                 for r in db.execute(
-                    "SELECT json_extract(plan, '$.docId') FROM projects WHERE owner='demo'"
+                    ("""SELECT plan::json ->> 'docId' AS doc_id FROM projects WHERE owner='demo'"""
+                     if database_url else "SELECT json_extract(plan, '$.docId') AS doc_id FROM projects WHERE owner='demo'")
                 )
             }
             for sample in (example, *additional):
@@ -142,6 +149,11 @@ class Projects:
 
     @contextmanager
     def connect(self):
+        if self.database_url:
+            from postgres_store import connect
+            with connect(self.database_url) as db:
+                yield db
+            return
         with closing(sqlite3.connect(self.path)) as db, db:
             db.row_factory = sqlite3.Row
             yield db
@@ -176,9 +188,9 @@ class Projects:
             return [dict(row) for row in rows]
 
     @staticmethod
-    def find(db, pid, owner):
+    def find(db, pid, owner, suffix=""):
         row = db.execute(
-            "SELECT * FROM projects WHERE id=? AND owner=?", (pid, owner)
+            "SELECT * FROM projects WHERE id=? AND owner=?" + suffix, (pid, owner)
         ).fetchone()
         if not row:
             raise Problem(404, "Project not found.")
@@ -198,8 +210,9 @@ class Projects:
         if not isinstance(payload, dict) or type(payload.get("version")) is not int:
             raise Problem(400, "Missing project version.")
         with self.connect() as db:
-            db.execute("BEGIN IMMEDIATE")
-            row = self.find(db, pid, owner)
+            if not self.database_url:
+                db.execute("BEGIN IMMEDIATE")
+            row = self.find(db, pid, owner, " FOR UPDATE" if self.database_url else "")
             version = row["version"]
             if payload["version"] != version:
                 raise Problem(
@@ -240,9 +253,10 @@ class Projects:
     def public(self, token, since=None):
         with self.connect() as db:
             # Check the revision without reading the full drawing on every poll.
-            db.execute("BEGIN")
+            if not self.database_url:
+                db.execute("BEGIN")
             row = db.execute(
-                "SELECT version FROM projects WHERE token=?", (token,)
+                "SELECT version FROM projects WHERE token=?" + (" FOR SHARE" if self.database_url else ""), (token,)
             ).fetchone()
             if not row:
                 raise Problem(404, "This customer link is unavailable.")

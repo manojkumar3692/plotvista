@@ -194,3 +194,9 @@ CAD_PLAN="/path/to/12-2023 (3).pdf" .venv/bin/python -m unittest -v
 For the optional Siruvani Avenue regression, run `BROCHURE_PLAN="/path/to/brochure.pdf" .venv/bin/python -m unittest test_layout.BrochureChecks`. It checks unique numbers, printed areas, parks and non-overlapping land uses. The source sheet is not bundled.
 
 To replace the bundled example, run `.venv/bin/python make_scene.py plan.pdf --title "Project name"` followed by `npm run build`. Fixture-specific tests in both suites target the original example.
+
+### Supabase project persistence
+
+The server reads `PLOT_DATABASE_URL` or the local private configuration written by **Connect Supabase.command**. Without either, it uses SQLite. On macOS, open the command and paste the Session pooler URI from the Supabase **Connect** dialog, then enter the database password at the hidden prompt. The helper checks the encrypted connection and saves the setting under the ignored data directory.
+
+For cutover, pause writes to the source database, then run `.venv/bin/python migrate_persistence.py data/projects.sqlite3` before starting the service with Postgres. Supply the active SQLite path if the server uses a custom `PLOT_DB`. The migration verifies records in one database transaction and aborts if a matching ID has different contents. Keep the SQLite file as the pre-migration backup. Startup and migration use the private `plotvista` schema. Existing comparison images travel with their project plans. Login sessions still expire on server restart.

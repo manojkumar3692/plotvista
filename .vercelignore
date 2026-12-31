@@ -1,0 +1,8 @@
+**
+!vercel.json
+!deploy/
+!deploy/vercel-build.cjs
+!neighborhood.png
+!map-preview.png
+!street-preview.png
+!home-preview.png

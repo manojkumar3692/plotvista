@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: plotvista-api
+    runtime: docker
+    plan: free
+    branch: v1
+    healthCheckPath: /healthz
+    envVars:
+      - key: PLOT_PUBLIC_ORIGIN
+        value: https://plotvista-rho.vercel.app
+      - key: PLOT_DATABASE_URL
+        sync: false

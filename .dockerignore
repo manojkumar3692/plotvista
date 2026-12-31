@@ -1,0 +1,9 @@
+**
+!Dockerfile
+!requirements.txt
+!*.py
+!*.png
+!home.html
+!shell.html
+!scene.json
+!siruvani.json
