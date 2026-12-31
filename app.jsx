@@ -25,6 +25,7 @@ import {
 } from './records.cjs';
 const {
   editable,
+  aiEnabled,
   plan: data,
   project: initialProject,
   live,
@@ -167,6 +168,9 @@ function Editor({ current, edit, onSave, onCancel, project }) {
   if (!form.number && row.suggestNumber && (current.guessed || current.number || dismissed))
     suggested.number = String(row.suggestNumber);
   if (!form.size && row.suggestSize) suggested.size = formatSize(row.suggestSize);
+  const ai = row.aiSuggestion;
+  if (ai?.number && !form.number) suggested.number = ai.number;
+  if (ai?.size && !form.size) suggested.size = ai.size;
   return (
     <dialog
       ref={dialog}
@@ -200,7 +204,7 @@ function Editor({ current, edit, onSave, onCancel, project }) {
             </div>
             {!!Object.keys(suggested).length && (
               <div className="proposal">
-                <small>Row suggestion · Verify against the plan</small>
+                <small>{ai ? 'Suggestions including AI' : 'Row suggestion'} · Verify against the plan</small>
                 <div className="between">
                   <button
                     type="button"
@@ -750,7 +754,7 @@ function Issues({ report, records, show }) {
     ['All', rows],
     ['Number', rows.filter(r => !r.number || report.duplicates.has(r.ref))],
     ['Size', rows.filter(r => !r.size)],
-    ['Outline', rows.filter(r => r.row.pdfMismatch || report.overlaps.has(r.row.uid))],
+    ['Outline', rows.filter(r => r.row.pdfMismatch || r.aiSuggestion?.land || report.overlaps.has(r.row.uid))],
   ];
   const filtered = filters.find(([name]) => name === filter)[1];
   return (
@@ -1365,7 +1369,7 @@ function App() {
           ) : panel === 'projects' && project ? (
             <Projects project={project} onCreate={() => setPanel('create')} />
           ) : panel === 'create' && project ? (
-            <NewProject onBack={() => setPanel('projects')} busy={busy} setBusy={setBusy} />
+            <NewProject aiEnabled={aiEnabled} onBack={() => setPanel('projects')} busy={busy} setBusy={setBusy} />
           ) : panel === 'publish' && project ? (
             <Publish
               project={project}

@@ -77,6 +77,16 @@ python3.12 -m venv .venv
 
 On Windows the interpreter in the virtual environment is .venv\Scripts\python.exe. The macOS launcher uses .venv/bin/python when present. Use only trusted plans with this local converter. Files are limited to 8 MB and images to 12 megapixels. Poppler's optional pdftoppm command enables the original drawing comparison for supported CAD and brochure sheets. The bundled comparison needs no extra installation.
 
+## Optional OpenAI fallback for PDF imports
+
+The default setup works locally without a key. To enable AI on this computer, run `python3 ai_config.py` in the project directory and enter an [OpenAI API key](https://platform.openai.com/api-keys) at the hidden prompt. Reload the workspace. The helper writes a private plaintext file at `data/openai_api_key` outside Git. Exclude it from shared backups. Alternatively, set `OPENAI_API_KEY` in the server environment before starting it. The environment takes precedence. To disable AI for the whole server, remove the key file, unset the variable and restart.
+
+The key serves **all accounts on this local server**, including the shared demo. API usage is billed separately. With a key configured, **Use AI if needed** defaults to on for PDF uploads. Uncheck it to keep a PDF local. An eligible request sends the entire single-page PDF and candidate positions to OpenAI's Responses API using GPT-5.4 mini with `store: false`. Only upload plans you have permission to share. Images, existing projects, bundled samples and clean PDF conversions skip AI.
+
+* On uncertain imports the model can suggest missing numbers and sizes, or flag land uses. Review checks up to 200 candidate outlines per upload. Triggers include missing values, conflicting labels, weak PDF alignment, existing extraction warnings and an explicit plot count mismatch.
+* If local extraction declines a sheet, recovery needs 2–200 usable closed vector shapes. AI chooses among their IDs. PlotVista constructs a draft only when the returned regions form a connected, non-overlapping site with at least two lots. The resulting land-use assignments and geometry are part of the draft and are visible if published. Review them in 3D before sharing. Scans without usable vectors still need a separate importer.
+* Suggested numbers and sizes stay private until saved through **Edit details**. Publication remains available with warnings. The server attempts at most one call per upload, with a 30-second socket timeout and no retries. If AI is busy, unavailable or returns unusable data, PlotVista retains the local result or original conversion error.
+
 ## Where links work
 
 The default configuration keeps both interfaces on this computer. The local homepage, signup and workspace listen at 127.0.0.1 on port 8731. This is a local pilot with public demo credentials and open signup. Never forward that port or host the project directory as a public website. Only the customer listener on port 8732 serves published layouts. Anyone with a working link can read and copy those details.

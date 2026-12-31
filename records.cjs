@@ -51,6 +51,7 @@ function recordsFor(plan, edits) {
     const category = edit ? 3 : !shownNumber || !shownSize ? 2 : guessed || estimated ? 1 : 0;
     return {
       row,
+      aiSuggestion: edit?.dismissed ? undefined : row.aiSuggestion,
       ...value,
       method: edit?.method ?? row.method,
       edgeLabels: edit?.edgeLabels ?? row.edgeLabels,

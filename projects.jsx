@@ -209,7 +209,8 @@ export function Projects({ project, onCreate }) {
   );
 }
 
-export function NewProject({ onBack, busy, setBusy }) {
+export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
+  const [useAI, setUseAI] = useState(!!aiEnabled);
   const [name, setName] = useState('');
   const [file, setFile] = useState(null);
   const [sample, setSample] = useState(false);
@@ -234,7 +235,7 @@ export function NewProject({ onBack, busy, setBusy }) {
           jpeg: 'image/jpeg',
         }[file.name.split('.').pop().toLowerCase()];
         if (!mime) throw Error('Choose a vector PDF or a clear PNG or JPEG grid.');
-        result = await request(path, file, mime);
+        result = await request(path + (useAI ? '' : '&ai=off'), file, mime);
       }
       location.assign('/project/' + result.id);
     } catch (err) {
@@ -281,6 +282,17 @@ export function NewProject({ onBack, busy, setBusy }) {
               }}
             />
           </label>
+        )}
+        {!sample && file?.name.toLowerCase().endsWith('.pdf') && (
+          aiEnabled ? (
+            <label>
+              <span>
+                <input type="checkbox" style={{width: 'auto'}} checked={useAI}
+                  onChange={e => setUseAI(e.target.checked)} /> Use AI if needed
+              </span>
+              <small>Only failed or uncertain imports may send this PDF to OpenAI. API charges apply.</small>
+            </label>
+          ) : <small>Local extraction only. No OpenAI key configured.</small>
         )}
         <small>
           This creates a private 3D draft. All plots start as Available. Review the layout before

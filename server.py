@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from accounts import Accounts
+from ai_config import api_key
 from projects import Problem, Projects, checked_title, encode
 
 ROOT = Path(__file__).resolve().parent
@@ -208,7 +209,7 @@ class Admin(Handler):
                 return self.reply(302, location="/login")
             if user and path in ("/login", "/signup"):
                 return self.reply(302, location="/workspace")
-            info = encode({"user": user}).replace("<", r"\u003c").encode()
+            info = encode({"user": user, "aiEnabled": bool(user and api_key())}).replace("<", r"\u003c").encode()
             return self.reply(
                 200, self.server.home.replace(b"__HOME_STATE__", info, 1), "text/html"
             )
@@ -238,6 +239,7 @@ class Admin(Handler):
         self.page(
             {
                 "editable": True,
+                "aiEnabled": bool(api_key()),
                 "project": self.meta(pid, version, token),
                 "plan": plan,
                 "edits": edits,
@@ -268,10 +270,12 @@ class Admin(Handler):
         # The bundled example and saved projects only need the standard library.
         pdf = mime == "application/pdf"
         try:
-            from convert import GUIDE, LIMIT, Skip, prepare
+            from convert import GUIDE, LIMIT, Skip
             from landscape import decorate
 
-            if not pdf:
+            if pdf:
+                from ai_pdf import prepare_upload
+            else:
                 import raster
         except ImportError as err:
             raise Problem(
@@ -281,10 +285,11 @@ class Admin(Handler):
         data = self.body(LIMIT, "Choose a plan file up to 8 MB.")
         hint = GUIDE if pdf else raster.GUIDE
         try:
+            if pdf:
+                local_only = parse_qs(urlsplit(self.path).query).get("ai") == ["off"]
+                return prepare_upload(data, IMPORT_LOCK, local_only=local_only)
             with IMPORT_LOCK:
-                return decorate(
-                    prepare(data, reference=True) if pdf else raster.raster(data)
-                )
+                return decorate(raster.raster(data))
         except Skip as err:
             raise Problem(422, f"{err} {hint}") from err
         except Exception as exc:

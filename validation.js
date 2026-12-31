@@ -51,6 +51,8 @@ export function overlapMap(plots) {
 
 export function validate(plan, records, overlaps) {
   const general = [];
+  if (plan.aiRecovered)
+    general.push('AI classified the PDF outlines. Check plots, roads and parks before sharing.');
   const count = plan.printedTotal ?? plan.total;
   if (count && count !== records.length)
     general.push('The PDF lists ' + count + ' plots. The model has ' + records.length + ' outlines.');
@@ -72,6 +74,8 @@ export function validate(plan, records, overlaps) {
   for (const r of records) {
     const { row, ref } = r;
     const notes = [];
+    const ai = r.aiSuggestion;
+    if (ai?.land) notes.push('AI suggests this may be a ' + ai.land);
     const others = overlaps.get(row.uid);
     if (others) notes.push('Overlaps ' + others.map(uid => refs.get(uid)).join(', '));
     if (row.pdfMismatch) notes.push('Outline may not align with PDF');
@@ -87,6 +91,8 @@ export function validate(plan, records, overlaps) {
       else notes.push(r.guessed ? 'Confirm suggested number' : 'Missing number');
     }
     if (!r.size) notes.push(r.estimated ? 'Confirm suggested size' : 'Missing size');
+    if (!r.number && ai?.number) notes.push('AI suggests plot ' + ai.number);
+    if (!r.size && ai?.size) notes.push('AI suggests ' + ai.size);
     if (notes.length) issues.set(row.uid, notes);
   }
   return { general, issues, duplicates, overlaps };

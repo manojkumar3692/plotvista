@@ -97,6 +97,10 @@ def filled_plan(page, operations, sheet):
         "Could not separate filled land uses.",
     )
 
+    return project_regions(page, sheet, site, plots, roads, parks, labels)
+
+
+def project_regions(page, sheet, site, plots, roads, parks, labels):
     x, y, X, Y = site.bounds
     cx, cy = (x + X) / 2, (y + Y) / 2
     span = max(X - x, Y - y)

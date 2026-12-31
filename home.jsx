@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { NewProject, SignOut, auth, request, watchAccount } from './projects.jsx';
 
-const { user } = JSON.parse(document.getElementById('account').textContent);
+const { user, aiEnabled } = JSON.parse(document.getElementById('account').textContent);
 const demo = { username: 'demo', password: '123456789' };
 const route = location.pathname;
 const icons = {
@@ -515,7 +515,7 @@ function Create({ close }) {
       onClose={close}
       aria-label="New project"
     >
-      <NewProject busy={busy} setBusy={setBusy} onBack={close} />
+      <NewProject aiEnabled={aiEnabled} busy={busy} setBusy={setBusy} onBack={close} />
     </dialog>
   );
 }

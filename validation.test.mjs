@@ -56,3 +56,16 @@ test('existing bundled projects have no spurious geometric overlaps', () => {
     assert.equal(overlapMap(plan.plots).size,0);
   }
 });
+
+test('AI proposals stay admin-only until accepted, and dismissal hides them', () => {
+  const plan = {aiRecovered:true, plots:[{uid:'a',shape:[box(0,0,1,1)],
+    aiSuggestion:{number:'A12',size:'30 x 40 ft'}}]};
+  const result = inspect(plan);
+  assert.match(result.general[0], /AI classified/);
+  assert.match(result.issues.get('a').join(' '), /AI suggests plot A12/);
+  assert.doesNotMatch(JSON.stringify(customerPlan(plan)), /aiSuggestion|A12|aiRecovered|30 x 40/);
+  assert.doesNotMatch(inspect(plan,{a:{dismissed:true}}).issues.get('a').join(' '), /AI suggests/);
+  const accepted = {a:{number:'A12',size:'30 x 40 ft'}};
+  assert.equal(inspect(plan,accepted).issues.size,0);
+  assert.equal(customerPlan(plan,accepted).plots[0].publicDetails.number,'A12');
+});

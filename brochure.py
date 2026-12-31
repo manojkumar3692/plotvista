@@ -51,7 +51,7 @@ def paint(color, op, args):
     return color
 
 
-def artwork(operations):
+def artwork(operations, *, closed_strokes=False):
     # A PDF clipping path belongs to a saved graphics state. Keep its divider
     # strokes together even when every line has its own local transformation.
     blocks, fills, loose, stack, paths = [], [], [], [], []
@@ -106,7 +106,10 @@ def artwork(operations):
                         polygon = geo.set_precision(p, 0.001)
                     if polygon.is_empty or polygon.geom_type != "Polygon":
                         polygon = None
-            if polygon is not None and op not in (b"n", b"S", b"s"):
+            outlined = closed_strokes and op in (b"S", b"s") and paths and (
+                op == b"s" or paths[0][0] == paths[0][-1]
+            )
+            if polygon is not None and (op not in (b"n", b"S", b"s") or outlined):
                 fills.append((polygon, color))
             if op == b"S" and not curved and parent is not False:
                 for path in paths:
