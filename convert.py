@@ -22,7 +22,7 @@ __all__ = ["Skip", "dimensions", "prepare", "read_pdf"]
 
 LIMIT = 8 * 1024 * 1024
 log = logging.getLogger("plotvista.pdf")
-GUIDE = "Use one vector sheet with closed plots, or a brochure with outlined blocks and clipped plot dividers. Numbers and dimensions are optional."
+GUIDE = "Use one unlocked sheet with closed plots, outlined subdivision blocks or a clear scan of a rectangular grid. Numbers and dimensions are optional."
 PLOT, DIM, SITE = "plot", "pu - dim plot", "fmb"
 LINES = {
     SITE,
@@ -82,10 +82,10 @@ def profile(page, operations):
     return clips
 
 
-def read_pdf(data, sheet=None):
+def read_pdf(data, sheet=None, *, reference=False):
     require(len(data) <= LIMIT, "This local demo accepts files up to 8 MB.")
     require(
-        data.startswith(b"%PDF-"), "Image-only files are unsupported in this version."
+        data.startswith(b"%PDF-"), "Expected PDF data."
     )
     doc = PdfReader(io.BytesIO(data))
     require(
@@ -93,6 +93,7 @@ def read_pdf(data, sheet=None):
         "Use a single unlocked plan sheet.",
     )
     page = doc.pages[0]
+    sheet = {} if sheet is None else sheet
     res = page.get("/Resources", {})
     layers = {
         k: str(v.get_object().get("/Name", "")).lower().strip()
@@ -103,7 +104,20 @@ def read_pdf(data, sheet=None):
     if not cad:
         from plain_pdf import plain_plan
 
-        return plain_plan(page, sheet)
+        try:
+            return plain_plan(page, sheet)
+        except Skip:
+            # A logo alone is not evidence of a scanned layout. Check image
+            # coverage in the renderer before using the image reader.
+            if not sheet.get("hasImages"):
+                raise
+            from scan_pdf import scan_plan
+
+            scanned = scan_plan(data, reference)
+            if scanned is None:
+                raise
+            sheet.clear()
+            return scanned
     log.info("reader=layered-cad")
     require(
         page.rotation == 270 and page.user_unit == 1,
@@ -328,7 +342,7 @@ def prepare(data, reference=False):
 
 def _prepare(data, reference):
     sheet = {}
-    parsed = read_pdf(data, sheet)
+    parsed = read_pdf(data, sheet, reference=reference)
     if isinstance(parsed, dict):
         plan = identify(parsed, data)
     else:

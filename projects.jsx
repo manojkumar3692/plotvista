@@ -234,7 +234,7 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
           jpg: 'image/jpeg',
           jpeg: 'image/jpeg',
         }[file.name.split('.').pop().toLowerCase()];
-        if (!mime) throw Error('Choose a vector PDF or a clear PNG or JPEG grid.');
+        if (!mime) throw Error('Choose a PDF or a clear PNG or JPEG grid.');
         result = await request(path + (useAI ? '' : '&ai=off'), file, mime);
       }
       location.assign('/project/' + result.id);
@@ -283,14 +283,14 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
             />
           </label>
         )}
-        {!sample && file?.name.toLowerCase().endsWith('.pdf') && (
+        {!sample && file && (
           aiEnabled ? (
             <label>
               <span>
                 <input type="checkbox" style={{width: 'auto'}} checked={useAI}
                   onChange={e => setUseAI(e.target.checked)} /> Use AI if needed
               </span>
-              <small>Only failed or uncertain imports may send this PDF to OpenAI. API charges apply.</small>
+              <small>Only failed or uncertain imports may send this plan to OpenAI. API charges apply.</small>
             </label>
           ) : <small>Local extraction only. No OpenAI key configured.</small>
         )}

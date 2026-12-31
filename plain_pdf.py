@@ -111,6 +111,8 @@ def plain_plan(page, sheet=None):
         "The sheet has no usable linework or is too complex.",
     )
     operations = stream.operations
+    if sheet is not None:
+        sheet["hasImages"] = any(op in (b"Do", b"INLINE IMAGE") for _, op in operations)
     clips = profile(page, operations)
     try:
         return existing_plan(page, operations, clips, sheet)

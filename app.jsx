@@ -577,7 +577,7 @@ function Comparison({ data, current, close, select }) {
       <div className="modal">
         <div className="between">
           <div className="eyebrow">
-            Original PDF · {current.label ? 'Plot ' + current.label + ' · ' : ''}
+            {data.raster ? 'Source image' : 'Original PDF'} · {current.label ? 'Plot ' + current.label + ' · ' : ''}
             {current.ref}
           </div>
           <Action name="close" title="Close comparison" onClick={close} />
@@ -596,7 +596,7 @@ function Comparison({ data, current, close, select }) {
             {full ? 'Selected plot' : 'Whole site'}
           </button>
         </div>
-        <svg className="source" viewBox={view.join(' ')} aria-label="PDF with extracted boundaries">
+        <svg className="source" viewBox={view.join(' ')} aria-label="Plan with extracted boundaries">
           <image x={x} y={y} width={width} height={height} href={url} preserveAspectRatio="none" />
           {overlay && (
             <>
@@ -858,7 +858,7 @@ function App() {
   }, [sold]);
   const mismatch = data.total && data.total !== records.length;
   const caution = data.raster
-    ? 'Image draft · Individual rectangles only'
+    ? 'Image draft · Verify outlines and labels'
     : data.plain
     ? 'Vector draft · Verify land uses'
     : mismatch
@@ -1246,7 +1246,7 @@ function App() {
                 {editable && data.reference && (
                   <button className="link" onClick={() => setComparing(true)}>
                     <Icon name="plan" />
-                    Compare PDF
+                    {data.raster ? 'Compare image' : 'Compare PDF'}
                   </button>
                 )}
                 <button className="link" onClick={() => reset(mode)}>

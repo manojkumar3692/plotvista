@@ -271,11 +271,8 @@ class Admin(Handler):
         pdf = mime == "application/pdf"
         try:
             from convert import GUIDE, LIMIT, Skip
-            from landscape import decorate
-
-            if pdf:
-                from ai_pdf import prepare_upload
-            else:
+            from ai_pdf import prepare_upload
+            if not pdf:
                 import raster
         except ImportError as err:
             raise Problem(
@@ -285,11 +282,8 @@ class Admin(Handler):
         data = self.body(LIMIT, "Choose a plan file up to 8 MB.")
         hint = GUIDE if pdf else raster.GUIDE
         try:
-            if pdf:
-                local_only = parse_qs(urlsplit(self.path).query).get("ai") == ["off"]
-                return prepare_upload(data, IMPORT_LOCK, local_only=local_only)
-            with IMPORT_LOCK:
-                return decorate(raster.raster(data))
+            local_only = parse_qs(urlsplit(self.path).query).get("ai") == ["off"]
+            return prepare_upload(data, IMPORT_LOCK, local_only=local_only, image=not pdf)
         except Skip as err:
             raise Problem(422, f"{err} {hint}") from err
         except Exception as exc:

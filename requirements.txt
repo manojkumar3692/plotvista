@@ -5,3 +5,4 @@ Pillow==13.0.0
 opencv-python==5.1.0.95
 rapidocr-onnxruntime==1.4.4
 onnxruntime==1.32.0
+pypdfium2==5.13.0

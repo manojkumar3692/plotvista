@@ -44,6 +44,23 @@ class AIFallback(unittest.TestCase):
             ]}]
         }).encode()
 
+    def test_uncertain_image_uses_normalized_frame_only_when_enabled(self):
+        data = Path("clear.png").read_bytes()
+        self.respond([item(0, "A1")])
+        with patch("raster.reader", return_value=lambda *a, **kw: ([], 0)):
+            local = ai_pdf.prepare_upload(data, self.lock, image=True, local_only=True)
+            self.http.assert_not_called()
+            plan = ai_pdf.prepare_upload(data, self.lock, image=True)
+        self.http.assert_called_once()
+        payload = json.loads(self.http.return_value.request.call_args.args[2])
+        source, prompt = payload["input"][0]["content"]
+        self.assertEqual(source["type"], "input_image")
+        self.assertEqual(source["image_url"], plan["reference"]["url"])
+        context = json.loads(prompt["text"])
+        self.assertTrue(all(0 < v < 1 for v in context["regions"][0]["box"]))
+        self.assertEqual(plan["plots"][0].pop("aiSuggestion")["number"], "A1")
+        self.assertEqual(local["plots"], plan["plots"])
+
     def test_clean_pdf_makes_no_paid_request(self):
         labels = b""
         for i, (x, y) in enumerate([(45, 145), (145, 145), (45, 55), (145, 55)], 1):
