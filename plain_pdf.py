@@ -98,6 +98,24 @@ def plain_plan(page, sheet=None):
     )
     operations = stream.operations
     clips = profile(page, operations)
+    try:
+        return existing_plan(page, operations, clips, sheet)
+    except Skip as original:
+        # Never reinterpret clipped subdivision blocks as individual lots.
+        if clips > 1 or not any(op in (b"f", b"f*", b"F", b"B", b"B*", b"b", b"b*")
+                                for _, op in operations):
+            raise
+        from filled_pdf import filled_plan
+
+        log.info("fallback=filled-plots")
+        try:
+            return filled_plan(page, operations, sheet)
+        except Skip as fallback:
+            log.info("filled-plots rejected=%s", fallback)
+            raise original from None
+
+
+def existing_plan(page, operations, clips, sheet):
     if clips:
         from brochure import brochure_plan
 
