@@ -2,6 +2,7 @@
 
 import ipaddress
 import json
+import logging
 import os
 import re
 import secrets
@@ -341,6 +342,8 @@ class Admin(Handler):
 
 
 def main():
+    logging.basicConfig()
+    logging.getLogger("plotvista.pdf").setLevel(logging.INFO)
     host, origin = public_config()
     example = json.loads((ROOT / "scene.json").read_bytes())
     shell = (ROOT / "shell.html").read_bytes()

@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 import shapely as geo
 from pypdf import PdfWriter
 
-from convert import require, rings
+from convert import Skip, log, profile, require, rings
 
 ID = re.compile(r"(?:plot\s*#?\s*)?([1-9]\d{0,5})", re.IGNORECASE)
 SIZE = re.compile(
@@ -31,7 +31,8 @@ def strokes(operations):
     paths = []
     lines = []
     matrix = (1, 0, 0, 1, 0, 0)
-    for args, op in operations:
+    mask = None
+    for i, (args, op) in enumerate(operations):
         if op == b"q":
             stack.append(matrix)
         elif op == b"Q":
@@ -52,7 +53,17 @@ def strokes(operations):
             )
         elif op == b"h" and paths:
             paths[-1].append(paths[-1][0])
-        elif op in {b"c", b"v", b"y", b"Do", b"BI", b"INLINE IMAGE", b"W", b"W*"}:
+        elif op in (b"W", b"W*"):
+            # Only a single, unpainted rectangular mask can be redundant.
+            # Compare transformed coordinates, including on rotated sheets.
+            require(
+                mask is None and len(paths) == 1 and operations[i - 1][1] == b"re"
+                and i + 1 < len(operations) and operations[i + 1][1] == b"n",
+                "Complex clipping mask.",
+            )
+            mask = geo.Polygon(paths[0])
+            require(mask.is_valid and mask.area > 0, "Invalid clipping mask.")
+        elif op in {b"c", b"v", b"y", b"Do", b"BI", b"INLINE IMAGE"}:
             require(
                 False,
                 "Could not separate the plot lines from the artwork on this sheet.",
@@ -67,6 +78,11 @@ def strokes(operations):
         lines and sum(len(l.coords) for l in lines) < 10000,
         "No supported boundary lines found.",
     )
+    if mask is not None:
+        require(
+            all(mask.covers(line) for line in lines),
+            "Clipping mask cuts through linework.",
+        )
     return lines
 
 
@@ -80,11 +96,29 @@ def plain_plan(page, sheet=None):
         stream is not None and 0 < len(stream.operations) < 100000,
         "The sheet has no usable linework or is too complex.",
     )
-    if any(op in (b"W", b"W*") for _, op in stream.operations):
+    operations = stream.operations
+    clips = profile(page, operations)
+    if clips:
         from brochure import brochure_plan
 
-        return brochure_plan(page, stream.operations, sheet)
-    lines = strokes(stream.operations)
+        log.info("reader=brochure")
+        try:
+            return brochure_plan(page, operations, sheet)
+        except Skip as primary:
+            if clips != 1:
+                raise
+            log.info("brochure rejected=%s fallback=plain-grid", primary)
+            try:
+                return grid_plan(page, operations)
+            except Skip as fallback:
+                log.info("plain-grid rejected=%s", fallback)
+                raise primary from None
+    log.info("reader=plain-grid")
+    return grid_plan(page, operations)
+
+
+def grid_plan(page, operations):
+    lines = strokes(operations)
     net = geo.union_all(lines, grid_size=0.001)
     polys, cuts, dangles, invalid = geo.polygonize_full(geo.get_parts(net))
     require(

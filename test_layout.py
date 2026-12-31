@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 import convert
 from convert import Skip, dimensions, prepare
 from landscape import decorate
+from projects import Projects
 from raster import raster
 from row_rules import apply_rules
 
@@ -200,10 +202,53 @@ class LayoutChecks(unittest.TestCase):
         with self.assertRaises(Skip):
             prepare(grid(broken=True))
 
+    def test_single_clip_preserves_grid_and_plot_ids(self):
+        label = b"BT /F1 10 Tf 45 150 Td (Plot 7) Tj ET"
+        for rotation in (0, 90, 180, 270):
+            expected = prepare(grid(extra=label, rotation=rotation))
+            for clip in (b"0 0 280 220 re W n ", b"0 0 280 220 re W* n "):
+                with self.subTest(rotation=rotation, clip=clip):
+                    with self.assertLogs("plotvista.pdf", "INFO") as logs:
+                        plan = prepare(grid(extra=label, rotation=rotation, prefix=clip))
+                    self.assertEqual(plan["plots"], expected["plots"])
+                    self.assertEqual(plan["site"], expected["site"])
+                    self.assertIn("fallback=plain-grid", str(logs.output))
+                    self.assertNotIn("Plot 7", str(logs.output))
 
-def grid(extra=b"", rotation=0, broken=False):
+    def test_clipping_cannot_expose_hidden_or_broken_lines(self):
+        for prefix in (
+            b"0 0 225 220 re W n ",  # translated grid extends to x=230
+            b"0 0 280 220 re 20 20 10 10 re W* n ",
+            b"0 0 280 220 re W n 0 0 280 220 re W n ",
+        ):
+            with self.subTest(prefix=prefix), self.assertRaises(Skip):
+                prepare(grid(prefix=prefix))
+        with self.assertRaises(Skip):
+            prepare(grid(prefix=b"0 0 280 220 re W n ", broken=True))
+
+    def test_clipped_grid_can_publish_without_numbers_or_sizes(self):
+        plan = decorate(prepare(grid(prefix=b"0 0 280 220 re W n ")))
+        self.assertEqual(len(plan["plots"]), 4)
+        self.assertTrue(all(p["inset"] and p["anchor"] for p in plan["plots"]))
+        with tempfile.TemporaryDirectory() as folder:
+            store = Projects(Path(folder) / "test.sqlite3", {**plan, "title": "Demo"})
+            pid = store.create("Incomplete", plan)
+            _, token = store.change(pid, "publish", {"version": 1})
+            public = store.public(token)
+            self.assertEqual(len(public["plan"]["plots"]), 4)
+            for row in public["edits"].values():
+                self.assertEqual((row["number"], row["size"], row["status"]), ("", "", "Available"))
+
+    def test_brochure_stays_on_primary_reader(self):
+        with patch("plain_pdf.grid_plan", side_effect=AssertionError):
+            self.assertTrue(prepare(brochure())["plots"])
+            with self.assertRaises(Skip):
+                prepare(brochure(broken=True))
+
+
+def grid(extra=b"", rotation=0, broken=False, prefix=b""):
     return vector_sheet(
-        b"q 1 0 0 1 10 5 cm 20 20 m 220 20 l 220 175 l 195 200 l 20 200 l h S 120 20 m 120 200 l S 20 110 m "
+        prefix + b"q 1 0 0 1 10 5 cm 20 20 m 220 20 l 220 175 l 195 200 l 20 200 l h S 120 20 m 120 200 l S 20 110 m "
         + (b"211" if broken else b"220")
         + b" 110 l S "
         + extra

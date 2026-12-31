@@ -8,7 +8,7 @@ from statistics import median
 
 import shapely as geo
 
-from convert import parts, require, rings
+from convert import log, parts, require, rings
 from plain_pdf import ID, compose, project
 
 PARK = re.compile(r"(?:park|open space|osr)", re.IGNORECASE)
@@ -250,6 +250,7 @@ def match_areas(plots, areas):
 
 def brochure_plan(page, operations, sheet):
     blocks, fills, loose = artwork(operations)
+    log.info("brochure blocks=%d fills=%d loose_lines=%d", len(blocks), len(fills), len(loose))
     require(
         2 <= len(blocks) <= 250 and len(fills) <= 1500 and len(loose) <= 4000,
         "This sheet has no supported subdivision grid.",

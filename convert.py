@@ -5,19 +5,23 @@ import hashlib
 import io
 import itertools
 import json
+import logging
 import math
 import re
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
 import shapely as geo
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 from row_rules import apply_rules, dimensions
 
 __all__ = ["Skip", "dimensions", "prepare", "read_pdf"]
 
 LIMIT = 8 * 1024 * 1024
+log = logging.getLogger("plotvista.pdf")
 GUIDE = "Use one vector sheet with closed plots, or a brochure with outlined blocks and clipped plot dividers. Numbers and dimensions are optional."
 PLOT, DIM, SITE = "plot", "pu - dim plot", "fmb"
 LINES = {
@@ -54,6 +58,30 @@ def require(condition, message):
         raise Skip(message)
 
 
+def profile(page, operations):
+    """Count drawing instructions, not inferred plots. Never log document text."""
+    counts = Counter(op for _, op in operations)
+    clips = counts[b"W"] + counts[b"W*"]
+    images = counts[b"INLINE IMAGE"]
+    if counts[b"Do"]:
+        # A Do instruction can also draw a vector form. Inspect metadata only.
+        try:
+            objects = page["/Resources"]["/XObject"]
+            names = {args[0] for args, op in operations if op == b"Do" and args}
+            images += sum(objects[name].get("/Subtype") == "/Image" for name in names)
+        except (PdfReadError, KeyError, AttributeError, TypeError, ValueError):
+            images = "unknown"
+    log.info(
+        "operations=%d clips=%d rectangles=%d closed_paths=%d lines=%d "
+        "curves=%d text_runs=%d images=%d xobject_calls=%d",
+        len(operations), clips, counts[b"re"], counts[b"h"], counts[b"l"],
+        sum(counts[k] for k in (b"c", b"v", b"y")),
+        sum(counts[k] for k in (b"Tj", b"TJ", b"'", b'"')),
+        images, counts[b"Do"],
+    )
+    return clips
+
+
 def read_pdf(data, sheet=None):
     require(len(data) <= LIMIT, "This local demo accepts files up to 8 MB.")
     require(
@@ -70,10 +98,13 @@ def read_pdf(data, sheet=None):
         k: str(v.get_object().get("/Name", "")).lower().strip()
         for k, v in res.get("/Properties", {}).items()
     }
-    if not {SITE, "plot_bou", "road_bou"}.issubset(layers.values()):
+    cad = {SITE, "plot_bou", "road_bou"}.issubset(layers.values())
+    log.info("bytes=%d rotation=%d layers=%d cad=%s", len(data), page.rotation, len(layers), cad)
+    if not cad:
         from plain_pdf import plain_plan
 
         return plain_plan(page, sheet)
+    log.info("reader=layered-cad")
     require(
         page.rotation == 270 and page.user_unit == 1,
         "Unsupported sheet orientation or PDF units.",
@@ -95,6 +126,7 @@ def read_pdf(data, sheet=None):
     require(
         0 < len(ops) < 200000 and ops[0][1] == b"cm", "Unsupported CAD content stream."
     )
+    profile(page, ops)
     (sx, b, c, sy, _, _), _ = ops[0]
     require(
         sx == sy and 0 < sx <= 1 and not (b or c), "Unexpected drawing transformation."
@@ -274,6 +306,27 @@ def identify(plan, data):
 
 
 def prepare(data, reference=False):
+    start = time.monotonic()
+    try:
+        plan = _prepare(data, reference)
+    except Skip as exc:
+        log.info("rejected reason=%s", exc)
+        raise
+    except Exception as exc:
+        log.info("failed error=%s", type(exc).__name__)
+        raise
+    finally:
+        log.info("elapsed_ms=%.0f", (time.monotonic() - start) * 1000)
+    plots = plan["plots"]
+    log.info(
+        "plots=%d without_number=%d without_size=%d roads=%d parks=%d",
+        len(plots), sum(p.get("number") is None for p in plots),
+        sum(not p.get("size") for p in plots), len(plan["roads"]), len(plan["parks"]),
+    )
+    return plan
+
+
+def _prepare(data, reference):
     sheet = {}
     parsed = read_pdf(data, sheet)
     if isinstance(parsed, dict):
