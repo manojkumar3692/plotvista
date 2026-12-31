@@ -1,0 +1,269 @@
+"""Persistent project drafts and a read-only projection for published viewers."""
+
+import json
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing, contextmanager
+
+STATUSES = ("Available", "Reserved", "Sold", "On hold")
+LIMITS = {
+    "number": 24,
+    "size": 72,
+    "facing": 16,
+    "price": 50,
+    "status": 12,
+    "details": 400,
+}
+PUBLIC_PLAN = [
+    "title",
+    "scale",
+    "total",
+    "site",
+    "parks",
+    "roads",
+    "other",
+    "asphalt",
+    "walks",
+    "trees",
+    "dashes",
+    "plain",
+    "raster",
+]
+GEOMETRY = ("uid", "shape", "inset", "anchor")
+
+
+class Problem(Exception):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
+
+def encode(data):
+    return json.dumps(data, allow_nan=False, separators=(",", ":"))
+
+
+def checked_title(value):
+    if not isinstance(value, str) or not 1 <= len(value.strip()) <= 80:
+        raise Problem(400, "Enter a project name of up to 80 characters.")
+    return value.strip()
+
+
+def public_details(plot, edit):
+    size = " × ".join(
+        f"{int(n) if isinstance(n, float) and n.is_integer() else n} {plot.get('unit', 'm')}"
+        for n in plot.get("size") or []
+    )
+    values = dict.fromkeys(LIMITS, "")
+    values.update(
+        number=str(plot["number"]) if plot.get("number") is not None else "",
+        size=size,
+        status=STATUSES[0],
+    )
+    if edit:
+        values.update({k: edit[k] for k in LIMITS})
+    # Existing printed lengths and their explanation may be shown when unchanged.
+    if values["size"] == size:
+        for key in ("method", "edgeLabels"):
+            if key in plot:
+                values[key] = plot[key]
+    return values
+
+
+def number_key(value):
+    return re.sub(r"^0+(?=[0-9]+$)", "", str(value or "").strip().upper())
+
+
+def public_records(plots, edits):
+    records = {p["uid"]: public_details(p, edits.get(p["uid"])) for p in plots}
+    # Apply the editor's precedence rules before exposing a provisional label.
+    used = {number_key(row["number"]) for row in records.values() if row["number"]}
+    for plot in plots:
+        uid = plot["uid"]
+        hint = plot.get("suggestNumber")
+        if (
+            hint
+            and not records[uid]["number"]
+            and not edits.get(uid, {}).get("dismissed")
+            and number_key(hint) not in used
+        ):
+            records[uid]["numberHint"] = str(hint)
+    return records
+
+
+def validate_edit(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict) or type(value.get("dismissed", False)) is not bool:
+        raise Problem(400, "Invalid plot details.")
+    clean = {"dismissed": value.get("dismissed", False)}
+    for key, limit in LIMITS.items():
+        item = value.get(key)
+        if not isinstance(item, str) or len(item) > limit:
+            raise Problem(400, f"Check the {key} field.")
+        clean[key] = item.strip()
+    if clean["status"] not in STATUSES or clean["number"].startswith("~"):
+        raise Problem(400, "Check the plot number and availability.")
+    return clean
+
+
+class Projects:
+    def __init__(self, path, example, additional=()):
+        self.path = path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL, title TEXT NOT NULL, count INTEGER NOT NULL,
+                updated INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1,
+                token TEXT UNIQUE, edits TEXT NOT NULL DEFAULT '{}', plan TEXT NOT NULL
+            )""")
+            # The previous release had one local workspace. Preserve its project
+            # IDs, changes and publication tokens during the one-time upgrade.
+            if "owner" not in {
+                column[1] for column in db.execute("PRAGMA table_info(projects)")
+            }:
+                db.execute(
+                    "ALTER TABLE projects ADD COLUMN owner TEXT NOT NULL DEFAULT 'demo'"
+                )
+            db.execute(
+                "CREATE INDEX IF NOT EXISTS by_owner ON projects(owner,updated DESC)"
+            )
+            existing = {
+                r[0]
+                for r in db.execute(
+                    "SELECT json_extract(plan, '$.docId') FROM projects WHERE owner='demo'"
+                )
+            }
+            for sample in (example, *additional):
+                if sample.get("docId") not in existing:
+                    self.insert(db, sample["title"], sample, "demo")
+
+    @contextmanager
+    def connect(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            yield db
+
+    @staticmethod
+    def insert(db, title, plan, owner):
+        pid = secrets.token_hex(16)
+        title = checked_title(title)
+        db.execute(
+            "INSERT INTO projects (id,owner,title,count,updated,plan) VALUES (?,?,?,?,?,?)",
+            (
+                pid,
+                owner,
+                title,
+                len(plan["plots"]),
+                time.time_ns(),
+                encode({**plan, "title": title}),
+            ),
+        )
+        return pid
+
+    def create(self, title, plan, *, owner="demo"):
+        with self.connect() as db:
+            return self.insert(db, title, plan, owner)
+
+    def listing(self, *, owner="demo"):
+        with self.connect() as db:
+            rows = db.execute(
+                "SELECT id,title,count,token IS NOT NULL AS published FROM projects WHERE owner=? ORDER BY updated DESC",
+                (owner,),
+            )
+            return [dict(row) for row in rows]
+
+    @staticmethod
+    def find(db, pid, owner):
+        row = db.execute(
+            "SELECT * FROM projects WHERE id=? AND owner=?", (pid, owner)
+        ).fetchone()
+        if not row:
+            raise Problem(404, "Project not found.")
+        return row
+
+    def admin(self, pid, *, owner="demo"):
+        with self.connect() as db:
+            row = self.find(db, pid, owner)
+            return (
+                json.loads(row["plan"]),
+                json.loads(row["edits"]),
+                row["version"],
+                row["token"],
+            )
+
+    def change(self, pid, action, payload, *, owner="demo"):
+        if not isinstance(payload, dict) or type(payload.get("version")) is not int:
+            raise Problem(400, "Missing project version.")
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = self.find(db, pid, owner)
+            version = row["version"]
+            if payload["version"] != version:
+                raise Problem(
+                    409,
+                    "This project changed in another window. Reload it before editing again.",
+                )
+            token = row["token"]
+            edits = json.loads(row["edits"])
+            if action == "publish":
+                token = token or secrets.token_urlsafe(24)
+            elif action == "unpublish":
+                token = None
+            else:
+                if "value" not in payload:
+                    raise Problem(400, "Missing plot details.")
+                plots = json.loads(row["plan"])["plots"]
+                plot = next((p for p in plots if p["uid"] == action), None)
+                if not plot:
+                    raise Problem(404, "Plot not found.")
+                value = validate_edit(payload["value"])
+                number = number_key((value or plot).get("number"))
+                if number and any(
+                    p["uid"] != action
+                    and number_key(edits.get(p["uid"], p).get("number")) == number
+                    for p in plots
+                ):
+                    raise Problem(409, "Another plot already has that number.")
+                if value is None:
+                    edits.pop(action, None)
+                else:
+                    edits[action] = value
+            db.execute(
+                "UPDATE projects SET version=version+1,updated=?,token=?,edits=? WHERE id=? AND owner=?",
+                (time.time_ns(), token, encode(edits), pid, owner),
+            )
+            return version + 1, token
+
+    def public(self, token, since=None):
+        with self.connect() as db:
+            # Check the revision without reading the full drawing on every poll.
+            db.execute("BEGIN")
+            row = db.execute(
+                "SELECT version FROM projects WHERE token=?", (token,)
+            ).fetchone()
+            if not row:
+                raise Problem(404, "This customer link is unavailable.")
+            if row["version"] == since:
+                return None
+            row = db.execute(
+                "SELECT version,plan,edits FROM projects WHERE token=?", (token,)
+            ).fetchone()
+        plan = json.loads(row["plan"])
+        edits = json.loads(row["edits"])
+        update = {
+            "version": row["version"],
+            "edits": public_records(plan["plots"], edits),
+        }
+        if since is not None:
+            return update
+        safe = {k: plan[k] for k in PUBLIC_PLAN if k in plan}
+        safe["plots"] = [{k: p[k] for k in GEOMETRY} for p in plan["plots"]]
+        return {
+            "editable": False,
+            "live": {"version": row["version"]},
+            "plan": safe,
+            "edits": update["edits"],
+        }
