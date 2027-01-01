@@ -456,7 +456,7 @@ class Admin(Handler):
                 plan = {**plan, "pricePerSqFt": rate}
             return self.reply(201, {"id": store.create(name, plan, owner=user, original=original)})
         match = re.fullmatch(
-            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish|rate|north|frontage|location)|plots/([a-f0-9]{16}))",
+            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish|rate|north|frontage|entrance|location)|plots/([a-f0-9]{16}))",
             self.path,
         )
         if not match:

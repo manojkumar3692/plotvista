@@ -21,6 +21,7 @@ PUBLIC_PLAN = [
     "location",
     "pricePerSqFt",
     "northDegrees",
+    "entrance",
     "mainFrontages",
     "title",
     "scale",
@@ -37,6 +38,29 @@ PUBLIC_PLAN = [
     "raster",
 ]
 GEOMETRY = ("uid", "shape", "inset", "anchor")
+
+
+def entrance_on_road(plan, point):
+    if not isinstance(point, list) or len(point) != 2 or not all(
+        type(n) in (int, float) and -1e9 < n < 1e9 for n in point
+    ):
+        return False
+    x, z = point
+
+    def inside(ring):
+        hit = False
+        for i, (a, b) in enumerate(ring):
+            c, d = ring[i - 1]
+            if (b > z) != (d > z) and x < a + (c - a) * (z - b) / (d - b):
+                hit = not hit
+        return hit
+
+    def contains(shape):
+        return inside(shape[0]) and not any(map(inside, shape[1:]))
+
+    return (any(map(contains, plan.get("roads", [])))
+            and not any(contains(plot["shape"]) for plot in plan["plots"])
+            and not any(map(contains, plan.get("parks", []))))
 
 
 class Problem(Exception):
@@ -293,7 +317,7 @@ class Projects:
                 )
                 return version + 1, None
             token = row["token"]
-            if action in ("rate", "north", "frontage", "location"):
+            if action in ("rate", "north", "frontage", "entrance", "location"):
                 plan = json.loads(row["plan"])
                 value = payload.get("value")
                 if action == "location":
@@ -304,6 +328,15 @@ class Projects:
                         plan.pop("location", None)
                     else:
                         plan["location"] = location
+                elif action == "entrance":
+                    if "value" not in payload:
+                        raise Problem(400, "Missing entrance.")
+                    if value is None:
+                        plan.pop("entrance", None)
+                    elif entrance_on_road(plan, value):
+                        plan["entrance"] = value
+                    else:
+                        raise Problem(400, "Choose a point on an entrance road.")
                 elif action == "north":
                     if type(value) != int or not 0 <= value < 360:
                         raise Problem(400, "Choose a north angle from 0 to 359 degrees.")
@@ -396,7 +429,8 @@ class Projects:
         }
         if since is not None:
             update["location"] = plan.get("location")
-            update["orientation"] = {"northDegrees": plan.get("northDegrees"),
+            update["orientation"] = {"entrance": plan.get("entrance"),
+                                     "northDegrees": plan.get("northDegrees"),
                                      "mainFrontages": plan.get("mainFrontages", {})}
             update["pricePerSqFt"] = plan.get("pricePerSqFt", "")
             return update
