@@ -51,7 +51,7 @@ function centre(row) {
 // Keep the original green, blue and sand row view. Batch all inset meshes
 // into one geometry and update only the affected colour and height ranges.
 function plotLayer(plan, scene) {
-  const palette = ['#198775', '#527db0', '#e7d9b8', '#8964a9', ...Object.values(availability)];
+  const palette = ['#198775', '#527db0', '#e7d9b8', '#8964a9', ...Object.values(availability), '#19c974', '#bdc8c1'];
   const shades = ['#e2d4b7', '#e8daba', '#eadfc4', '#e8d7b6', '#e6dbbf', '#e3d6b8'];
   let start = 0;
   const ranges = new Map();
@@ -809,7 +809,7 @@ export function start(host, plan, select, viewChange) {
   el.addEventListener('pointerdown', down);
   el.addEventListener('pointerup', up);
   return {
-    update(records, admin, issues) {
+    update(records, admin, issues, matches) {
       rows = records;
       adminView = admin;
       let changed = false;
@@ -818,13 +818,16 @@ export function start(host, plan, select, viewChange) {
       for (const [i, r] of records.entries()) {
         const kind = admin ? r.category : 4 + statuses.indexOf(r.status);
         if (!admin && r.status === 'Sold') sold.add(r.row.uid);
-        changed = plots.style(r.row, kind) || changed;
+        const dim = !admin && matches && !matches.has(r.row.uid);
+        const color = admin || !matches || r.status === 'Sold' ? kind : dim ? 9 : 8;
+        changed = plots.style(r.row, color) || changed;
         if (kind !== 2) raised.add(r.row.uid);
         else raised.delete(r.row.uid);
         const { label } = labelled[i];
         const flagged = admin && issues?.has(r.row.uid);
         const text = r.label || (flagged ? r.ref : '');
         if (label.textContent !== text) label.textContent = text;
+        label.classList.toggle('dimPlot', !!dim);
         label.classList.toggle('flagged', !!flagged);
         label.classList.toggle('good', kind !== 2);
       }

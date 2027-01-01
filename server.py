@@ -13,6 +13,10 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import enquiries
+import originals
+from surroundings import explore, geoapify_key
+from map_location import resolve_location
+from projects import checked_location
 from accounts import Accounts
 from ai_config import api_key
 from projects import Problem, Projects, checked_rate, checked_title, encode
@@ -23,6 +27,18 @@ ADMIN_PORT = 8731
 VIEW_PORT = 8732
 FILES = {"application/pdf", "image/png", "image/jpeg"}
 IMPORT_LOCK = threading.Lock()
+
+
+def maps_browser_key():
+    # The JS SDK requires a browser-visible key. Never distribute the local
+    # demo key through a hosted deployment or a LAN share.
+    key = os.getenv("GOOGLE_MAPS_BROWSER_KEY", "").strip()
+    if key or os.getenv("RENDER") or os.getenv("PLOT_PUBLIC_ORIGIN") or os.getenv("PLOT_LAN_IP"):
+        return key
+    try:
+        return (ROOT / "data" / "google_maps_demo_key").read_text().strip()
+    except (OSError, UnicodeError):
+        return ""
 
 
 def public_config():
@@ -92,18 +108,25 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(
-        self, status, data=b"", mime="application/json", location=None, headers=None
+        self, status, data=b"", mime="application/json", location=None, headers=None, maps_nonce=None
     ):
         if isinstance(data, dict):
             data = encode(data).encode()
         self.send_response(status)
-        self.send_header("Content-Type", mime + "; charset=utf-8")
+        self.send_header("Content-Type", mime if mime.startswith("image/") else mime + "; charset=utf-8")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Referrer-Policy", "strict-origin" if maps_nonce else "no-referrer")
         self.send_header("X-Robots-Tag", "noindex, nofollow")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            (f"default-src 'none'; script-src 'nonce-{maps_nonce}' 'strict-dynamic'; "
+             "style-src 'unsafe-inline' https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com; "
+             "connect-src 'self' https://*.googleapis.com https://*.google.com https://*.gstatic.com data: blob:; "
+             "img-src 'self' data: blob: https://tile.openstreetmap.org https://server.arcgisonline.com "
+             "https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com; "
+             "worker-src blob:; frame-src https://*.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+            if maps_nonce else
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://server.arcgisonline.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         )
         self.send_header("Cache-Control", "no-store")
         for name, value in (headers or {}).items():
@@ -116,12 +139,20 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def page(self, state, headers=None):
+        local = self.server.origin == f"http://{ADDRESS}:{VIEW_PORT}"
+        state = {**state, "mapServices": {"shared": bool(geoapify_key(local)), "local": local}}
+        key = maps_browser_key()
+        nonce = secrets.token_urlsafe(18) if key else None
+        shell = self.server.shell
+        if key:
+            state = {**state, "mapsBrowserKey": key}
+            shell = shell.replace(b'<script id="runtime"', f'<script nonce="{nonce}" id="runtime"'.encode(), 1)
         data = encode(state).replace("<", r"\u003c").encode()
         self.reply(
             200,
-            self.server.shell.replace(b"__PROJECT_STATE__", data, 1),
+            shell.replace(b"__PROJECT_STATE__", data, 1),
             "text/html",
-            headers=headers,
+            headers=headers, maps_nonce=nonce,
         )
 
     def body(self, limit, message="Invalid request size."):
@@ -141,7 +172,18 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError) as err:
             raise Problem(400, "Invalid request.") from err
 
+    def neighbourhood(self, **scope):
+        result = explore(self.server.projects, self.payload(),
+                         local=self.server.origin == f"http://{ADDRESS}:{VIEW_PORT}", **scope)
+        self.reply(200, result)
+
     def submit_interest(self):
+        nearby = re.fullmatch(r"/p/([A-Za-z0-9_-]{32})/surroundings", self.path)
+        if nearby and self.headers.get("Origin") == self.server.origin:
+            try:
+                return self.neighbourhood(token=nearby[1])
+            except Problem as err:
+                return self.reply(err.status, {"error": str(err)})
         match = re.fullmatch(r"/p/([A-Za-z0-9_-]{32})/interests", self.path)
         if not match or self.headers.get("Origin") != self.server.origin:
             return self.reply(403, {})
@@ -251,6 +293,13 @@ class Admin(Handler):
             raise Problem(401, "Log in to access your projects.")
         if path == "/api/projects":
             return self.reply(200, {"projects": store.listing(owner=user), "limit": store.project_limit(user)})
+        source = re.fullmatch(r"/api/projects/([a-f0-9]{32})/original", path)
+        if source:
+            page = parse_qs(urlsplit(self.path).query).get("page", ["1"])[0]
+            if not re.fullmatch(r"[1-9][0-9]{0,5}", page):
+                raise Problem(400, "Invalid page number.")
+            image, count = originals.preview(originals.read(store, source[1], user), int(page), IMPORT_LOCK)
+            return self.reply(200, image, "image/png", headers={"X-Page-Count": str(count)})
         preview = re.fullmatch(r"/api/projects/([a-f0-9]{32})/preview", path)
         if preview:
             plan, _, _, _ = store.admin(preview[1], owner=user)
@@ -278,7 +327,7 @@ class Admin(Handler):
             }
         )
 
-    def convert(self):
+    def convert(self, *, retain=False):
         mime = self.headers.get_content_type()
         if mime not in FILES:
             raise Problem(415, "Choose a PDF, PNG or JPEG file.")
@@ -298,7 +347,8 @@ class Admin(Handler):
         hint = GUIDE if pdf else raster.GUIDE
         try:
             local_only = parse_qs(urlsplit(self.path).query).get("ai") == ["off"]
-            return prepare_upload(data, IMPORT_LOCK, local_only=local_only, image=not pdf)
+            plan = prepare_upload(data, IMPORT_LOCK, local_only=local_only, image=not pdf)
+            return (plan, (mime, data)) if retain else plan
         except Skip as err:
             raise Problem(422, f"{err} {hint}") from err
         except Exception as exc:
@@ -334,6 +384,21 @@ class Admin(Handler):
         user = self.current()
         if not user:
             raise Problem(401, "Log in to manage your projects.")
+        source = re.fullmatch(r"/api/projects/([a-f0-9]{32})/original", self.path)
+        if source:
+            mime = self.headers.get_content_type()
+            if mime not in FILES:
+                raise Problem(415, "Choose a PDF, PNG or JPEG.")
+            original = (mime, self.body(originals.LIMIT, "Choose a file up to 8 MB."))
+            image, count = originals.preview(original, 1, IMPORT_LOCK)
+            originals.attach(store, source[1], user, original)
+            return self.reply(201, image, "image/png", headers={"X-Page-Count": str(count)})
+        nearby = re.fullmatch(r"/api/projects/([a-f0-9]{32})/surroundings", self.path)
+        if nearby:
+            return self.neighbourhood(pid=nearby[1], owner=user)
+        if self.path == "/api/projects/resolve-location":
+            payload = self.payload()
+            return self.reply(200, resolve_location(payload.get("link") if isinstance(payload, dict) else None))
         inbox = re.fullmatch(r"/api/projects/([a-f0-9]{32})/(enquiries|delete)", self.path)
         if inbox or self.path == "/api/projects/enquiries":
             payload = self.payload()
@@ -361,17 +426,23 @@ class Admin(Handler):
             params = parse_qs(target.query)
             name = checked_title(params.get("name", [""])[0])
             rate = checked_rate(params.get("pricePerSqFt", [""])[0])
+            try:
+                location = checked_location(json.loads(params.get("location", ["null"])[0]))
+            except (ValueError, RecursionError):
+                raise Problem(400, "Check the project location.")
             if self.headers.get_content_type() == "application/json":
                 if self.payload() != {"sample": True}:
                     raise Problem(400, "Choose a plan.")
-                plan = self.server.example
+                plan, original = self.server.example, None
             else:
-                plan = self.convert()
+                plan, original = self.convert(retain=True)
+            if location:
+                plan = {**plan, "location": location}
             if rate:
                 plan = {**plan, "pricePerSqFt": rate}
-            return self.reply(201, {"id": store.create(name, plan, owner=user)})
+            return self.reply(201, {"id": store.create(name, plan, owner=user, original=original)})
         match = re.fullmatch(
-            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish|rate|north|frontage)|plots/([a-f0-9]{16}))",
+            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish|rate|north|frontage|location)|plots/([a-f0-9]{16}))",
             self.path,
         )
         if not match:

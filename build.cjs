@@ -18,8 +18,11 @@ function compile(entry) {
 }
 const js = compile('app.jsx');
 const projectActions = fs.readFileSync('project-actions.css', 'utf8');
-const styles = fs.readFileSync('style.css', 'utf8') + projectActions;
-const licenses = ['three', 'react', 'react-dom', 'scheduler']
+const leaflet = fs.readFileSync('node_modules/leaflet/dist/leaflet.css', 'utf8')
+  .replace(/url\(images\/[^)]+\)/g, 'none');
+const mapStyles = leaflet + fs.readFileSync('location.css', 'utf8');
+const styles = fs.readFileSync('style.css', 'utf8') + projectActions + mapStyles;
+const licenses = ['three', 'react', 'react-dom', 'scheduler', 'leaflet']
   .map((n) => n + '\n' + fs.readFileSync('node_modules/' + n + '/LICENSE', 'utf8'))
   .join('\n');
 const plan = JSON.parse(fs.readFileSync('scene.json', 'utf8'));
@@ -68,7 +71,7 @@ fs.writeFileSync(
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     icon +
     '<title>PlotVista · Interactive 3D site plans</title><style>' +
-    landingFonts + fs.readFileSync('home.css', 'utf8') + projectActions +
+    landingFonts + fs.readFileSync('home.css', 'utf8') + projectActions + mapStyles +
     '</style></head><body><div id="root"></div><script type="application/json" id="account">__HOME_STATE__</script><script>' +
     compile('home.jsx') +
     '</script><!--' +

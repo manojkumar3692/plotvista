@@ -17,6 +17,7 @@ LIMITS = {
     "details": 400,
 }
 PUBLIC_PLAN = [
+    "location",
     "pricePerSqFt",
     "northDegrees",
     "mainFrontages",
@@ -45,6 +46,20 @@ class Problem(Exception):
 
 def encode(data):
     return json.dumps(data, allow_nan=False, separators=(",", ":"))
+
+
+def checked_location(value):
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise Problem(400, "Choose a map pin.")
+    lat, lng, address = (value.get(k) for k in ("lat", "lng", "address"))
+    if (type(lat) not in (int, float) or not -85.0511 <= lat <= 85.0511
+            or type(lng) not in (int, float) or not -180 <= lng <= 180):
+        raise Problem(400, "Check the latitude and longitude.")
+    if not isinstance(address, str) or len(address) > 300:
+        raise Problem(400, "Use an address of up to 300 characters.")
+    return {"lat": lat, "lng": lng, "address": address.strip()}
 
 
 def checked_rate(value):
@@ -147,6 +162,11 @@ class Projects:
             )
             from enquiries import initialize as initialize_enquiries
             initialize_enquiries(db)
+            from originals import initialize as initialize_originals
+            initialize_originals(db)
+            db.execute("""CREATE TABLE IF NOT EXISTS neighbourhood (
+                id TEXT PRIMARY KEY, saved BIGINT NOT NULL, content TEXT NOT NULL
+            )""")
             if database_url:
                 db.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS deleted_at BIGINT")
             elif "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(projects)")}:
@@ -209,7 +229,7 @@ class Projects:
             raise Problem(409, "Project limit reached. Upgrade on WhatsApp +919902376600. "
                                "Support: manoj.officialmail@gmail.com")
 
-    def create(self, title, plan, *, owner="demo"):
+    def create(self, title, plan, *, owner="demo", original=None):
         with self.connect() as db:
             # Serialize the final quota check across concurrent imports.
             if self.database_url:
@@ -217,7 +237,11 @@ class Projects:
             else:
                 db.execute("BEGIN IMMEDIATE")
             self.require_space(db, owner)
-            return self.insert(db, title, plan, owner)
+            pid = self.insert(db, title, plan, owner)
+            if original:
+                from originals import save
+                save(db, pid, original)
+            return pid
 
     def listing(self, *, owner="demo"):
         with self.connect() as db:
@@ -260,16 +284,26 @@ class Projects:
                     "This project changed in another window. Reload it before editing again.",
                 )
             if action == "delete":
+                from originals import remove
+                remove(db, pid)
                 db.execute(
                     "UPDATE projects SET deleted_at=?,token=NULL,version=version+1 WHERE id=? AND owner=?",
                     (time.time_ns(), pid, owner),
                 )
                 return version + 1, None
             token = row["token"]
-            if action in ("rate", "north", "frontage"):
+            if action in ("rate", "north", "frontage", "location"):
                 plan = json.loads(row["plan"])
                 value = payload.get("value")
-                if action == "north":
+                if action == "location":
+                    if "value" not in payload:
+                        raise Problem(400, "Missing location.")
+                    location = checked_location(value)
+                    if location is None:
+                        plan.pop("location", None)
+                    else:
+                        plan["location"] = location
+                elif action == "north":
                     if type(value) != int or not 0 <= value < 360:
                         raise Problem(400, "Choose a north angle from 0 to 359 degrees.")
                     plan["northDegrees"] = value
@@ -346,15 +380,22 @@ class Projects:
             "edits": public_records(plan["plots"], edits),
         }
         if since is not None:
+            update["location"] = plan.get("location")
             update["orientation"] = {"northDegrees": plan.get("northDegrees"),
                                      "mainFrontages": plan.get("mainFrontages", {})}
             update["pricePerSqFt"] = plan.get("pricePerSqFt", "")
             return update
         safe = {k: plan[k] for k in PUBLIC_PLAN if k in plan}
         safe["plots"] = [{k: p[k] for k in GEOMETRY} for p in plan["plots"]]
+        for plot, source in zip(safe["plots"], plan["plots"]):
+            if isinstance(source.get("mainRoad"), bool):
+                plot["mainRoad"] = source["mainRoad"]
+            width = source.get("roadWidthFt")
+            if type(width) in (int, float) and width > 0:
+                plot["roadWidthFt"] = width
         return {
             "editable": False,
-            "live": {"version": row["version"]},
+            "live": {"version": update["version"]},
             "plan": safe,
             "edits": update["edits"],
         }

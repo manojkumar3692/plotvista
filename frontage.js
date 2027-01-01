@@ -1,6 +1,6 @@
 import { contains } from './site.cjs';
 
-const directions = ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'];
+export const directions = ['North', 'North-east', 'East', 'South-east', 'South', 'South-west', 'West', 'North-west'];
 
 // Drawing coordinates increase right and down in the top view. Sample along the
 // outside of each edge so contact at a single corner cannot count as frontage.

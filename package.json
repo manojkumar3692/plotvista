@@ -3,6 +3,7 @@
     "@fontsource-variable/dm-sans": "^6.0.2",
     "@fontsource-variable/fraunces": "^6.0.3",
     "esbuild": "^0.28.2",
+    "leaflet": "^1.9.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.188.0"
