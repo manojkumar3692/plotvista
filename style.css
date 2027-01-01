@@ -2063,3 +2063,23 @@ dialog.splitEdit {position:fixed;inset:0 0 0 44%;margin:auto;max-height:calc(100
 @media(max-width:690px) {
   .plotPrice {font-size:18px}
 }
+
+/* Virtual site visit */
+dialog.visitChoice {padding:26px;width:min(92vw,384px)}
+.visitChoice h2 {margin:9px 0 0}
+.visitChoice p {line-height:1.5;color:#50645b;margin:8px 0 18px}
+.visitChoice button:not(.dismissVisit) {width:100%;justify-content:center;margin-top:7px;min-height:44px}
+.dismissVisit {position:absolute;right:10px;top:10px;width:40px;height:40px;font-size:24px}
+.visitHud,.gateSetup {position:absolute;z-index:45;left:50%;transform:translateX(-50%);top:max(14px,env(safe-area-inset-top));padding:14px 18px}
+.visitHud {position:fixed;display:flex;align-items:center;justify-content:space-between;width:min(350px,94vw);gap:10px}
+.visitHud strong {font-size:18px}
+.visitHud button,.gateActions button {min-height:40px;padding:0 12px}
+.gateSetup {width:min(410px,95%);line-height:1.5;font-size:13px}
+.gateSetup strong {font-size:16px}
+.gateSetup small {color:#983418}
+.gateActions {display:flex;gap:4px;margin-top:9px;flex-wrap:wrap}
+.gateActions button {padding:0 8px;font-size:12px}
+.map.pickingGate > :not(.gateSetup,.viewer,.rail) {display:none}
+.pickingGate .viewer canvas {cursor:crosshair}
+.entrancePin {position:absolute;transform:translate(-50%,calc(-100% - 9px));pointer-events:none;background:#103f36;color:white;padding:6px 11px;border-radius:8px;font-size:13px;font-weight:700;box-shadow:0 2px 6px #16362945;z-index:5}
+.entrancePin::after {content:'';position:absolute;left:50%;top:100%;transform:translateX(-50%);border:9px solid transparent;border-top-color:#103f36}

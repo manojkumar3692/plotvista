@@ -78,7 +78,7 @@ function customerPlan(plan, edits = {}) {
   for (const key of [
     'location',
     'pricePerSqFt',
-    'northDegrees',
+    'northDegrees', 'entrance',
     'mainFrontages',
     'title',
     'scale',

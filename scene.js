@@ -1,3 +1,5 @@
+import { roadGrid, routeTo } from './visitRoute.js';
+import { createVisit } from './siteVisit.js';
 import { plotOverlay } from './plotOverlay.js';
 import { contains, streets, parkPoint, distance } from './site.cjs';
 import { neighbourhood } from './houses.js';
@@ -288,6 +290,12 @@ export function start(host, plan, select, viewChange, introduction = null) {
   const { landscape, roadMaterial, softMap } = scenery(plan, scene, windTime);
   const plots = plotLayer(plan, scene);
   const ways = streets(plan);
+  let grid, ride, picking, gate;
+  const pin=document.createElement('span');
+  pin.className='entrancePin';
+  pin.textContent='Entrance';
+  pin.hidden=true;
+  host.appendChild(pin);
   const homes = neighbourhood(scene, ways.centres);
   const life = createLife(scene, plan, ways, softMap);
   const weather = climate(scene, sun, hemi, floor, roadMaterial, life, homes, windTime);
@@ -441,6 +449,7 @@ export function start(host, plan, select, viewChange, introduction = null) {
     }
     const block = point(closest(plots,center));
     start ||= point(ways.centres.length ? closest(ways.centres,center) : plots[0]);
+    if (plan.entrance) start=point(plan.entrance);
     junction ||= start.clone().lerp(block,.5);
     const green = park ? point(park) : junction.clone().lerp(block,.5);
     // Frame several real plot centres just inside the residential area.
@@ -498,6 +507,17 @@ export function start(host, plan, select, viewChange, introduction = null) {
     done();
     schedule();
   }
+  function finishRide() {
+    if (!ride) return;
+    const {done,row,animation}=ride;
+    ride=null;
+    animation.dispose();
+    setMode('3D');
+    shadows();
+    const frame=arrange();
+    fly({...frame,target:centre(row),zoom:Math.max(frame.zoom,Math.min(width,height)/85)},0);
+    done();
+  }
   function draw(now) {
     frame = 0;
     if (document.hidden || !width || !height) return;
@@ -508,6 +528,7 @@ export function start(host, plan, select, viewChange, introduction = null) {
     }
     const delta = last ? Math.min(0.09, (now - last) / 1000) : 0;
     last = now;
+    if (ride && ride.animation.update(delta,eye,orbit.target)) finishRide();
     const moving = options.motion && mode !== 'Plan' && !document.querySelector('dialog[open]');
     if (moving) time += delta;
     if (mode === 'Walk') walk.update(delta);
@@ -519,6 +540,13 @@ export function start(host, plan, select, viewChange, introduction = null) {
       eye.lookAt(orbit.target);
     }
     renderer.render(scene, view);
+    if (ride) { schedule(); return; }
+    if (picking && gate) {
+      const v=new T.Vector3(gate[0],.06,gate[1]).project(view);
+      pin.hidden=Math.abs(v.x)>1 || Math.abs(v.y)>1;
+      pin.style.left=(v.x+1)*width/2+'px';
+      pin.style.top=(1-v.y)*height/2+'px';
+    }
     if (opening && openingView) {
       if (openingStart == null) {
         openingStart = performance.now();
@@ -709,6 +737,15 @@ export function start(host, plan, select, viewChange, introduction = null) {
       ),
       near ? eye : camera
     );
+    if (picking) {
+      const hit=caster.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-.055),new T.Vector3());
+      if (!hit) return;
+      const p=[hit.x,hit.z];
+      const valid=plan.roads.some(r=>contains(p,r)) && !plan.parks.some(r=>contains(p,r))
+        && !plan.plots.some(r=>contains(p,r.shape));
+      picking(valid ? p : null);
+      return;
+    }
     const building = homes.pick(caster);
     if (building) {
       if (building !== selected) select(building);
@@ -789,8 +826,8 @@ export function start(host, plan, select, viewChange, introduction = null) {
   function perspective() {
     eye.aspect = width / height;
     const mobile = width < 690;
-    const side = selected && !mobile && mode !== 'Walk' ? Math.min(130, width * 0.14) : 0;
-    const above = selected && mobile && mode !== 'Walk' ? Math.min(86, height * 0.12) : 0;
+    const side = selected && !mobile && mode !== 'Walk' && mode !== 'Ride' ? Math.min(130, width * 0.14) : 0;
+    const above = selected && mobile && mode !== 'Walk' && mode !== 'Ride' ? Math.min(86, height * 0.12) : 0;
     eye.setViewOffset(width, height, -side, above, width, height);
     eye.updateProjectionMatrix();
   }
@@ -937,6 +974,37 @@ export function start(host, plan, select, viewChange, introduction = null) {
   el.addEventListener('pointerup', up);
   return {
     skipIntro,
+    entrance(point,callback) {
+      picking=callback;
+      gate=point;
+      pin.hidden=true;
+      schedule();
+    },
+    startRide(row,entrance,mainEdge,done) {
+      if (ride || opening || !plan.roads.length || !width || !height) return false;
+      let animation;
+      try {
+        grid ||= roadGrid(plan);
+        const route=routeTo(grid,plan,row,entrance,mainEdge,ways.drives);
+        if (!route) return false;
+        animation=createVisit(scene,route,row);
+      } catch (error) {
+        console.warn('Unable to prepare site visit',error);
+        return false;
+      }
+      ride={row,animation,done};
+      preview=null;
+      selected=row;
+      setMode('Ride');
+      orbit.enabled=false;
+      life.root.visible=false;
+      eye.fov=56;
+      perspective();
+      shadows(centre(row));
+      schedule();
+      return true;
+    },
+    skipVisit:finishRide,
     annotate(record,sides,mainEdge,area) {
       measurements.set(record,sides,mainEdge,area);
       schedule();
@@ -1074,6 +1142,7 @@ export function start(host, plan, select, viewChange, introduction = null) {
       schedule();
     },
     dispose() {
+      ride?.animation.dispose();
       stop();
       cancelAnimationFrame(frame);
       clearTimeout(timer);

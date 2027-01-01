@@ -852,8 +852,13 @@ function App() {
   useEffect(() => { if (!site) setShowSite(false); }, [site]);
   const [rate, setRate] = useState(data.pricePerSqFt ?? '');
   const [orientation, setOrientation] = useState(() => ({
-    northDegrees: data.northDegrees ?? null, mainFrontages: data.mainFrontages || {}
+    entrance: data.entrance ?? null, northDegrees: data.northDegrees ?? null, mainFrontages: data.mainFrontages || {}
   }));
+  const [picking,setPicking]=useState(false);
+  const [gate,setGate]=useState(null);
+  const [destination,setDestination]=useState(null);
+  const [journey,setJourney]=useState(null);
+  const visitDialog=useRef(null);
   const [northDraft, setNorthDraft] = useState(null);
   const [orientationError, setOrientationError] = useState('');
   const [orientationBusy, setOrientationBusy] = useState(false);
@@ -863,7 +868,10 @@ function App() {
     try {
       const updated = await request('/' + project.id + '/' + action, { version: project.version, value, plot });
       setProject(updated);
-      if (action === 'north') {
+      if (action === 'entrance') {
+        setOrientation(previous=>({...previous,entrance:value}));
+        setPicking(false);
+      } else if (action === 'north') {
         setOrientation(previous => ({ ...previous, northDegrees: value }));
         setNorthDraft(null);
       } else {
@@ -1052,9 +1060,20 @@ function App() {
     }
   }, [data]);
   useEffect(() => {
-    if (!intro) return;
+    viewer.current?.entrance(gate,picking ? point=>{
+      if (orientationBusy) return;
+      setOrientationError(point ? '' : 'Tap inside a road, away from plots and parks.');
+      if (point) setGate(point);
+    } : null);
+  },[gate,picking,orientationBusy,gpu]);
+  useEffect(()=>{
+    if (destination) visitDialog.current?.showModal();
+    else visitDialog.current?.close();
+  },[destination]);
+  useEffect(() => {
+    if (!intro && !journey) return;
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-    const skip = () => viewer.current?.skipIntro();
+    const skip = () => journey ? viewer.current?.skipVisit() : viewer.current?.skipIntro();
     const escape = e => { if (e.key === 'Escape') skip(); };
     window.addEventListener('keydown',escape);
     reduced.addEventListener('change',skip);
@@ -1062,7 +1081,7 @@ function App() {
       window.removeEventListener('keydown',escape);
       reduced.removeEventListener('change',skip);
     };
-  },[!!intro]);
+  },[!!intro,journey]);
   useEffect(() => {
     viewer.current?.settings(settings);
   }, [settings]);
@@ -1097,8 +1116,26 @@ function App() {
     e.preventDefault();
     const id = plotLookup(query);
     const item = id && (lookup.get(id) || records.find((r) => r.ref === id));
-    if (item) show(item.row);
+    if (item && !editable && gpu && settings.motion && data.roads?.length &&
+        !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setMissing('');
+      setDestination(item);
+    } else if (item) show(item.row);
     else setMissing('No plot found with this number. Select its outline or browse the plot list.');
+  }
+  function goToPlot(drive) {
+    const {row,label,ref}=destination;
+    setDestination(null);
+    const arrive=()=>{ setJourney(null); show(row); };
+    if (drive && viewer.current?.startRide(row,orientation.entrance,orientation.mainFrontages[row.uid],arrive)) {
+      setJourney(label || ref);
+      setDetail(null);
+      setPreview(null);
+      setQuery('');
+    } else {
+      show(row);
+      if (drive) setMissing('No connected driving route found. Showing the plot directly.');
+    }
   }
   async function save(value) {
     const next = value || detailOf(detail);
@@ -1143,7 +1180,19 @@ function App() {
     if (!busy) setPanel(false);
   }
   return (
-    <main className={[(site?'hasSite':''),canCompare?'sourceEnabled':'',intro?'introducing':''].join(' ')}>
+    <main className={[(site?'hasSite':''),canCompare?'sourceEnabled':'',(intro || journey)?'introducing':''].join(' ')}>
+      <dialog ref={visitDialog} className="visitChoice" aria-labelledby="visitTitle" onCancel={()=>setDestination(null)}>
+        <div className="eyebrow">Virtual site visit</div>
+        <h2 id="visitTitle">Plot {destination?.label || destination?.ref}</h2>
+        <p>Follow a car through the layout and meet your guide at the plot.</p>
+        <button className="primary" onClick={()=>goToPlot(true)}>Take me there →</button>
+        <button className="check" onClick={()=>goToPlot(false)}>Go directly</button>
+        <button className="dismissVisit" aria-label="Cancel" onClick={()=>setDestination(null)}>×</button>
+      </dialog>
+      {journey && <div className="visitHud surface">
+        <div><div className="eyebrow">Virtual site visit</div><strong>Plot {journey}</strong></div>
+        <button className="primary" autoFocus onClick={()=>viewer.current?.skipVisit()}>Skip →</button>
+      </div>}
       {intro && <div className={'projectIntro '+intro} style={{'--tour-duration':TOUR_MS+'ms'}}>
         <div className="introTitle">
           <span>Welcome to</span>
@@ -1156,7 +1205,7 @@ function App() {
         back={mode === 'Plan' ? 'top view' : '3D'} onClose={() => setShowSite(false)}
         endpoint={live ? window.location.pathname+'/surroundings' : project && '/api/projects/'+project.id+'/surroundings'}
         share={live ? window.location.origin + window.location.pathname : project?.link} />}
-      <header inert={!!intro || (editing && layout!=='scene')} className={project ? 'projectHeader' : ''}>
+      <header inert={picking || !!journey || !!intro || (editing && layout!=='scene')} className={project ? 'projectHeader' : ''}>
         <div className="identity">
           <a
             className="brandMark"
@@ -1279,12 +1328,12 @@ function App() {
           )}
         </div>
       </header>
-      <div inert={!!intro} className={'layoutWorkspace '+layout}>
+      <div inert={!!journey || !!intro} className={'layoutWorkspace '+layout}>
       {canCompare && opened && <Original project={project} reference={data.reference} layout={layout}
         change={changeLayout} selected={current} demo={sharedDemo} editing={editing}/>}
       <section inert={layout==='original' || (layout==='split' && editing)}
         className={[
-          'map',
+          picking ? 'map pickingGate' : 'map',
           settings.night ? 'night' : '',
           settings.rain && mode !== 'Plan' ? 'wet' : '',
           closeView ? 'near' : '',
@@ -1361,6 +1410,16 @@ function App() {
             />
           </div>
         </div>
+        {picking && <div className="gateSetup surface">
+          <strong>Mark the entrance</strong>
+          <div>Tap the road where visits should start. Drag to rotate or zoom in for precision.</div>
+          {orientationError && <small role="alert">{orientationError}</small>}
+          <div className="gateActions">
+            <button className="primary" disabled={!gate || orientationBusy} onClick={()=>saveOrientation('entrance',gate)}>Save entrance</button>
+            {orientation.entrance && <button disabled={orientationBusy} onClick={()=>saveOrientation('entrance',null)}>Use automatic</button>}
+            <button disabled={orientationBusy} onClick={()=>setPicking(false)}>Cancel</button>
+          </div>
+        </div>}
         {northDraft !== null && <div className="northSetup surface">
           <label>Rotate the arrow to match north on your layout
             <input aria-label="North angle" type="range" min="0" max="359" step="1" disabled={orientationBusy}
@@ -1634,6 +1693,10 @@ function App() {
                 reset('Plan'); setPanel(false); setOrientationError('');
                 setNorthDraft(orientation.northDegrees ?? 0);
               }}>{orientation.northDegrees == null ? 'Set north' : 'Adjust north'}</button>}
+              {project && <button className="check" disabled={!gpu || !data.roads?.length} onClick={()=>{
+                setPanel(false); setNorthDraft(null); setLayout('scene'); reset('3D');
+                setOrientationError(''); setGate(orientation.entrance); setPicking(true);
+              }}>{orientation.entrance ? 'Move entrance' : 'Mark entrance'}</button>}
               {project && <LocationForm project={project} site={site} request={request}
                 onSave={(next,value) => { setProject(next); setSite(value); }} />}
               {project && <ProjectRateForm project={project} rate={rate} onSave={(next, value) => {
