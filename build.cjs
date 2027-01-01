@@ -17,7 +17,8 @@ function compile(entry) {
   return out.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 }
 const js = compile('app.jsx');
-const styles = fs.readFileSync('style.css', 'utf8');
+const projectActions = fs.readFileSync('project-actions.css', 'utf8');
+const styles = fs.readFileSync('style.css', 'utf8') + projectActions;
 const licenses = ['three', 'react', 'react-dom', 'scheduler']
   .map((n) => n + '\n' + fs.readFileSync('node_modules/' + n + '/LICENSE', 'utf8'))
   .join('\n');
@@ -47,15 +48,30 @@ fs.writeFileSync('customer.html', bundle(false));
 fs.writeFileSync('shell.html', bundle(null));
 
 // Keep the marketing and account pages independent of the 3D bundle.
+const fontRoot = 'node_modules/@fontsource-variable';
+function fontFace(name, folder, style, weights) {
+  const file = `${fontRoot}/${folder}/files/${folder}-latin-wght-${style}.woff2`;
+  const bytes = fs.readFileSync(file).toString('base64');
+  return `@font-face{font-family:"${name}";font-style:${style};font-weight:${weights};
+    font-display:swap;src:url(data:font/woff2;base64,${bytes}) format("woff2")}`;
+}
+const landingFonts = [
+  fontFace('Fraunces', 'fraunces', 'normal', '100 900'),
+  fontFace('Fraunces', 'fraunces', 'italic', '100 900'),
+  fontFace('DM Sans', 'dm-sans', 'normal', '100 1000'),
+].join('');
+const fontLicenses = ['fraunces', 'dm-sans']
+  .map(folder => fs.readFileSync(`${fontRoot}/${folder}/LICENSE`, 'utf8'))
+  .join('\n');
 fs.writeFileSync(
   'home.html',
   '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
     icon +
     '<title>PlotVista · Interactive 3D site plans</title><style>' +
-    fs.readFileSync('home.css', 'utf8') +
+    landingFonts + fs.readFileSync('home.css', 'utf8') + projectActions +
     '</style></head><body><div id="root"></div><script type="application/json" id="account">__HOME_STATE__</script><script>' +
     compile('home.jsx') +
     '</script><!--' +
-    licenses +
+    licenses + '\n' + fontLicenses +
     '--></body></html>'
 );

@@ -162,22 +162,68 @@ export function useCustomerUpdates(live, setEdits, setRate, setOrientation, plot
   return { connected, viewers: plotUid && presence?.uid === plotUid ? presence.count : null };
 }
 
-export function Projects({ project, onCreate }) {
+export function UpgradeNotice({ limit }) {
+  return (
+    <div className="upgradeNotice">
+      <strong>{limit === 2 ? 'The demo includes two projects.' : 'Your free account includes one project.'}</strong>
+      <div>Need more projects? <a href="https://wa.me/919902376600" target="_blank" rel="noopener noreferrer">
+        Upgrade via WhatsApp · +91 99023 76600</a></div>
+      <div>Support · <a href="mailto:manoj.officialmail@gmail.com">manoj.officialmail@gmail.com</a></div>
+    </div>
+  );
+}
+
+export function DeleteProject({ item, demo, onDeleted }) {
+  const [confirm, setConfirm] = useState(false);
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function remove() {
+    setBusy(true);
+    try {
+      await request('/' + item.id + '/delete', { version: item.version, code });
+      onDeleted(item.id);
+    } catch (err) {
+      setError(err.message);
+      setBusy(false);
+    }
+  }
+  if (!confirm) return (
+    <button className="deleteProject" onClick={() => setConfirm(true)}>Delete project</button>
+  );
+  return (
+    <div className="deleteConfirm">
+      <p>Delete “{item.title}”? Its customer link will stop working and its enquiries will be archived.</p>
+      {demo && <label>Private enquiries code
+        <input type="password" autoComplete="off" value={code} onChange={e => setCode(e.target.value)} />
+      </label>}
+      {error && <p role="alert">{error}</p>}
+      <button disabled={busy} onClick={() => { setConfirm(false); setCode(''); setError(''); }}>Cancel</button>
+      <button className="deleteProject" disabled={busy || (demo && !code)} onClick={remove}>
+        {busy ? 'Deleting…' : 'Confirm delete'}
+      </button>
+    </div>
+  );
+}
+
+export function Projects({ project, onCreate, demo }) {
+  const [limit, setLimit] = useState(null);
   const [items, setItems] = useState(null);
   const [error, setError] = useState('');
   useEffect(() => {
     request('')
-      .then((result) => setItems(result.projects))
+      .then(result => { setLimit(result.limit); setItems(result.projects); })
       .catch((e) => setError(e.message));
   }, []);
   return (
     <div className="projectManager">
       <div className="between">
         <h2>Projects</h2>
-        <button className="primary" onClick={onCreate}>
+        {items && items.length < limit && <button className="primary" onClick={onCreate}>
           + New project
-        </button>
+        </button>}
       </div>
+      {items && items.length >= limit && <UpgradeNotice limit={limit} />}
       {error ? (
         <p role="alert">{error}</p>
       ) : !items ? (
@@ -185,8 +231,8 @@ export function Projects({ project, onCreate }) {
       ) : (
         <div className="projectList">
           {items.map((item) => (
+            <div key={item.id}>
             <a
-              key={item.id}
               href={'/project/' + item.id}
               aria-current={item.id === project.id ? 'page' : undefined}
             >
@@ -200,6 +246,11 @@ export function Projects({ project, onCreate }) {
                 {item.published ? 'Published' : 'Draft'}
               </span>
             </a>
+            <DeleteProject item={item} demo={demo} onDeleted={id => {
+              if (id === project.id) location.replace('/workspace');
+              else setItems(previous => previous.filter(p => p.id !== id));
+            }} />
+            </div>
           ))}
         </div>
       )}
@@ -418,4 +469,74 @@ export function Publish({ project, title, counts, onUpdate, busy, setBusy }) {
       )}
     </div>
   );
+}
+
+export function Enquiries({ sharedDemo, openPlot }) {
+  const [query, setQuery] = useState('');
+  const [items, setItems] = useState(null);
+  const [code, setCode] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  async function load() {
+    setLoading(true);
+    setError('');
+    try {
+      const result = await request('/enquiries', { code });
+      setItems(result.enquiries);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => {
+    if (!sharedDemo) load();
+  }, []);
+  const term = query.trim().toLowerCase();
+  const results = items?.filter(item =>
+    [item.customer_name, item.phone, item.project_title, item.plot_label]
+      .some(value => String(value).toLowerCase().includes(term)));
+  return (
+    <section className="inbox">
+      {sharedDemo && !items ? (
+        <form className="edit" onSubmit={event => { event.preventDefault(); load(); }}>
+          <label>Private enquiries code
+            <input type="password" required autoComplete="off" value={code}
+              onChange={event => setCode(event.target.value)} />
+          </label>
+          <button className="primary" disabled={loading}>View enquiries</button>
+        </form>
+      ) : (
+        <>
+          <div className="inboxTools">
+            <strong>All projects {items && '· ' + items.length}</strong>
+            <button disabled={loading} onClick={load}>Refresh</button>
+          </div>
+          {!!items?.length && <input type="search" aria-label="Search enquiries"
+            placeholder="Name, phone, project or plot" value={query}
+            onChange={event => setQuery(event.target.value)} />}
+        </>
+      )}
+      {loading && <p role="status">Loading enquiries…</p>}
+      {error && <p role="alert">{error}</p>}
+      {results?.length === 0 && <p>{items.length ? 'No matching enquiries.' : 'No callback requests yet.'}</p>}
+      {results?.map(item => (
+        <article className="enquiryRow" key={item.id}>
+          <div>
+            <strong>{item.customer_name}</strong>
+            <a href={'tel:' + item.phone}>{item.phone}</a>
+            <span>{item.project_title}</span>
+            <time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString()}</time>
+          </div>
+          <button onClick={() => openPlot(item)}>
+            {item.plot_label.startsWith('Boundary ') ? item.plot_label : 'Plot ' + item.plot_label} →
+          </button>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+export function openEnquiryPlot(item) {
+  location.assign('/project/' + item.project_id + '?plot=' + encodeURIComponent(item.plot_uid));
 }

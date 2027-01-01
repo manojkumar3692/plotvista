@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  Enquiries,
+  openEnquiryPlot,
   Projects,
   NewProject,
   Publish,
@@ -29,6 +31,7 @@ const {
   aiEnabled,
   plan: data,
   project: initialProject,
+  sharedDemo,
   live,
   edits: initialEdits,
 } = JSON.parse(document.getElementById('layout').textContent);
@@ -848,6 +851,7 @@ function ProjectRateForm({ project, rate, onSave }) {
 
 function App() {
   const [preview, setPreview] = useState(null);
+  const [minimized, setMinimized] = useState(false);
   const [settings, setSettings] = useState(() => ({
     night: false,
     rain: false,
@@ -959,14 +963,11 @@ function App() {
     availability[status],
     status + ' · ' + records.filter((p) => p.status === status).length,
   ]);
-  const legend = [
-    ...(editable
-      ? names.slice(0, groups[3].length ? 4 : 3).map((name, i) => [colors[i], name])
-      : counts.filter((_, k) => records.some((p) => p.status === statuses[k]))),
+  const legend = editable ? [
+    ...names.slice(0, groups[3].length ? 4 : 3).map((name, i) => [colors[i], name]),
     ...(data.other.length ? [['#c19874', 'Other uses']] : []),
     ...(data.parks.length ? [['#92b769', 'Park']] : []),
-    ...(!editable ? [['#ed783f', 'Selected']] : []),
-  ];
+  ] : [];
   function chooseHouse(kind) {
     setPreview(kind);
     viewer.current?.preview(kind);
@@ -980,6 +981,7 @@ function App() {
     viewer.current?.visit(next);
   }
   function show(row) {
+    setMinimized(false);
     setPreview(null);
     setEditing(false);
     setPanel(false);
@@ -1020,6 +1022,23 @@ function App() {
   useEffect(() => {
     viewer.current?.update(records, editable, report?.issues);
   }, [records, report]);
+  useEffect(() => {
+    if (!initialProject) return;
+    const url = new URL(location.href);
+    const uid = url.searchParams.get('plot');
+    const row = uid && data.plots.find(plot => plot.uid === uid);
+    if (!row) return;
+    url.searchParams.delete('plot');
+    history.replaceState(null, '', url);
+    const ready = new ResizeObserver(() => {
+      if (host.current?.clientWidth && viewer.current) {
+        ready.disconnect();
+        show(row);
+      }
+    });
+    ready.observe(host.current);
+    return () => ready.disconnect();
+  }, []);
   useEffect(() => {
     if (panel) dialog.current?.showModal();
     else dialog.current?.close();
@@ -1062,6 +1081,7 @@ function App() {
   }
   const panelNames = {
     admin: 'Admin',
+    enquiries: 'Customer enquiries',
     projects: 'Projects',
     create: 'New project',
     publish: 'Publishing',
@@ -1113,6 +1133,12 @@ function App() {
           ))}
         </div>
         <div className="tools">
+          {project && editable && (
+            <button className="check inboxShortcut" title="Customer enquiries" aria-label="Customer enquiries"
+              onClick={() => setPanel('enquiries')}>
+              <Icon name="phone" /><span>Enquiries</span>
+            </button>
+          )}
           {project && (
             <button
               className="check projectsButton"
@@ -1291,13 +1317,23 @@ function App() {
           )}
           {current ? (
             <article
-              className={'surface selection' + (sold ? ' soldSelection' : '')}
+              className={'surface selection' + (sold ? ' soldSelection' : '') + (minimized ? ' minimized' : '')}
               aria-live="polite"
             >
+              {minimized && <div className="plotBar">
+                <button aria-expanded="false" onClick={() => setMinimized(false)}>
+                  {current.label ? 'Plot ' + current.label : current.ref} · Details
+                </button>
+                <button onClick={() => reset(mode)}>Full layout</button>
+              </div>}
               <div className="between">
                 <div className="eyebrow">
                   {editable ? heading[current.category] : 'Plot details'} · {current.ref}
                 </div>
+                <span className="mobileMinimize">
+                  <Action name="minus" title="Minimize plot details" onClick={() => setMinimized(true)} />
+                </span>
+                <span className="desktopClose">
                 <Action
                   name="close"
                   title="Close details"
@@ -1308,6 +1344,7 @@ function App() {
                     viewer.current?.clear();
                   }}
                 />
+                </span>
               </div>
               <Details current={current} lookup={lookup} rate={rate}
                 facing={facingText(sides, mainEdge, current.facing)} />
@@ -1416,14 +1453,14 @@ function App() {
             )}
           </div>
         </div>
-        <div className={'legend surface' + (editable ? '' : ' customerLegend')}>
+        {editable && <div className="legend surface">
           {legend.map(([color, label]) => (
             <span key={color}>
               <i style={{ background: color }} />
               {label}
             </span>
           ))}
-        </div>
+        </div>}
         <div className="hints">
           {walking
             ? 'Drag to look · Hold arrows or use W A S D to walk · Esc to exit'
@@ -1476,10 +1513,16 @@ function App() {
               onClick={closePanel}
             />
           </div>
-          {panel === 'issues' && editable ? (
+          {panel === 'enquiries' && project && editable ? (
+            <Enquiries sharedDemo={sharedDemo} openPlot={item => {
+              const row = item.project_id === project.id && data.plots.find(p => p.uid === item.plot_uid);
+              if (row) show(row);
+              else openEnquiryPlot(item);
+            }} />
+          ) : panel === 'issues' && editable ? (
             <Issues report={report} records={records} show={show} />
           ) : panel === 'projects' && project ? (
-            <Projects project={project} onCreate={() => setPanel('create')} />
+            <Projects project={project} demo={sharedDemo} onCreate={() => setPanel('create')} />
           ) : panel === 'create' && project ? (
             <NewProject aiEnabled={aiEnabled} onBack={() => setPanel('projects')} busy={busy} setBusy={setBusy} />
           ) : panel === 'publish' && project ? (
@@ -1494,6 +1537,7 @@ function App() {
           ) : panel === 'admin' && editable ? (
             <div className="admin">
               <h2>Manage layout</h2>
+
               {project && <button className="check" disabled={!gpu} onClick={() => {
                 reset('Plan'); setPanel(false); setOrientationError('');
                 setNorthDraft(orientation.northDegrees ?? 0);

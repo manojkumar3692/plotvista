@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { NewProject, SignOut, auth, request, watchAccount } from './projects.jsx';
+import { Enquiries, openEnquiryPlot, DeleteProject, UpgradeNotice, NewProject, SignOut, auth, request, watchAccount } from './projects.jsx';
 
 const { user, aiEnabled } = JSON.parse(document.getElementById('account').textContent);
 const demo = { username: 'demo', password: '123456789' };
@@ -60,6 +60,7 @@ function Nav() {
           <nav id="links" className={open ? 'opened' : ''} onClick={() => setOpen(false)}>
             <a href="#features">Features</a>
             <a href="#how">How it works</a>
+            <a href="#pricing">Pricing</a>
             <a href="#faq">FAQ</a>
           </nav>
         )}
@@ -200,31 +201,67 @@ function Model() {
   );
 }
 const features = [
-  ['plan', 'PDF to 3D', 'Start with the layout you already have.'],
-  ['sync', 'Live availability', 'Update a plot once for every buyer.'],
-  ['home', 'Home previews', 'See a villa or duplex on a plot.'],
-  ['link', 'One share link', 'Let buyers explore without an account.'],
+  ['plan', 'Show the layout in 3D', 'Give buyers a street view of the plots they like.'],
+  ['sync', 'Keep one live link', 'Mark a plot sold once. Every buyer sees the update.'],
+  ['home', 'Show the total price', 'Set a rate per sq ft. Buyers see the total for plots with a known area.'],
+  ['link', 'Know who to call', 'See the buyer’s name, phone number and chosen plot together.'],
 ];
 const steps = [
   [
-    'Upload your layout',
-    'Start with a supported PDF, PNG or JPEG. Check the detected boundaries, add missing plot details and confirm sizes before sharing.',
+    'Upload your PDF and set your price',
+    'Review the plots in 3D, set north and enter your price per sq ft. Check the plot numbers and sizes before you publish.',
     '/map-preview.png',
-    'The Siruvani Avenue 3D site plan with its plots, roads and parks',
+    'Siruvani Avenue with numbered plots, roads and parks',
   ],
   [
-    'Show what could fit',
-    'A flat drawing can leave buyers guessing. They can select a plot, try four illustrative home styles and see how the street might look.',
-    '/home-preview.png',
-    'A villa preview on a selected plot',
-  ],
-  [
-    'Share a live tour',
-    'Publish one customer link. Buyers can walk the layout, try day and night views, and see availability changes without asking for a new PDF.',
+    'Share one link with buyers',
+    'Send the link on WhatsApp. Buyers can check availability, explore the streets and preview a home on their preferred plot.',
     '/street-preview.png',
     'A street-level view of a villa at night',
   ],
+  [
+    'Follow up on a specific plot',
+    'When a buyer taps “I’m interested” and requests a call, open Enquiries to see their number and the plot they chose. Call them directly or open that plot in 3D.',
+    '/home-preview.png',
+    'A buyer’s selected plot with a villa preview',
+  ],
 ];
+const plans = [
+  { name: 'Free', price: '₹0', capacity: '1 active project', action: 'Start free' },
+  { name: 'Pro', price: '₹999', capacity: '2 active projects', action: 'Ask about Pro',
+    message: 'Hi, I’m interested in PlotVista Pro for 2 projects at ₹999 per month.' },
+  { name: 'Business', price: 'Let’s talk', capacity: '3 or more active projects',
+    action: 'Discuss Business', message: 'Hi, I’d like to discuss PlotVista Business for more than 2 projects.' },
+];
+
+function Pricing() {
+  return (
+    <section id="pricing" className="pricing">
+      <div className="wrap">
+        <div className="eyebrow">Pricing</div>
+        <h2>Start with one project for free.</h2>
+        <p>Every plan includes interactive 3D tours, live availability and customer enquiries.</p>
+        <div className="planGrid">
+          {plans.map(plan => (
+            <article className="salesPlan" key={plan.name}>
+              <h3>{plan.name}</h3>
+              <div className="planPrice">{plan.price}{plan.name === 'Business' ? null : <small> / month</small>}</div>
+              <p>{plan.capacity}</p>
+              {plan.message ? (
+                <a className="btn" href={'https://wa.me/919902376600?text=' + encodeURIComponent(plan.message)}
+                  target="_blank" rel="noopener noreferrer">
+                  {plan.action} <Icon name="diagonal" />
+                </a>
+              ) : <Start label={plan.action} />}
+            </article>
+          ))}
+        </div>
+        <p className="planSupport">For upgrades, WhatsApp <a href="https://wa.me/919902376600">+91 99023 76600</a>.
+          {' '}For support, email <a href="mailto:manoj.officialmail@gmail.com">manoj.officialmail@gmail.com</a>.</p>
+      </div>
+    </section>
+  );
+}
 const questions = [
   [
     'Which layouts can I upload?',
@@ -236,15 +273,19 @@ const questions = [
   ],
   [
     'Do buyers need an account?',
-    'No. A published link opens a read-only tour. In this local version, the link works on this computer by default. Sharing beyond this machine requires network or hosting setup.',
+    'No. Buyers can open your published link on their phone, explore the layout and request a callback without signing up.',
   ],
   [
     'Are the home previews exact building plans?',
     'The 2 BHK, 3 BHK, villa and duplex models are scaled illustrations. An architect can confirm dimensions, setbacks and building feasibility.',
   ],
   [
+    'Can I use my own branding or add sales agents?',
+    'We’re planning custom branding, the option to remove PlotVista branding, advanced analytics and WhatsApp integration for paid plans. Team access is planned for Business. Today you can share the tour link directly on WhatsApp.',
+  ],
+  [
     'Is signup free?',
-    'Yes. Create your own account to start with a blank workspace. The shared demo has two example projects so you can explore first.',
+    'Yes. Your free account includes one project. The shared demo has two example projects so you can explore first.',
   ],
 ];
 function Landing() {
@@ -255,18 +296,11 @@ function Landing() {
         <Contours />
         <div className="wrap introduction">
           <div className="pitch">
-            <div className="eyebrow">Interactive site plans</div>
-            <h1>
-              Bring your plots
-              <br />
-              to life <em>in 3D.</em>
-            </h1>
-            <p>
-              Turn a 2D layout into an interactive 3D map. Let buyers explore plots, preview homes
-              and check live availability from one link.
-            </p>
+            <div className="eyebrow">For plot developers and agents</div>
+            <h1>Turn your plot layout into an <em>interactive 3D</em> sales experience.</h1>
+            <p>Upload your PDF, share one link, capture interested buyers and manage your plot sales from anywhere.</p>
             <div className="ctas">
-              <Start />
+              <Start label="Start free with 1 project" />
               {!user && <DemoButton />}
             </div>
           </div>
@@ -291,10 +325,9 @@ function Landing() {
       <section className="wrap guide" id="how">
         <div className="guideContent">
           <div className="eyebrow">How it works</div>
-          <h2>Leave outdated PDFs behind.</h2>
+          <h2>“Is this plot still available?”</h2>
           <p>
-            A marked-up plan goes out of date with every sale. Give buyers one link that stays
-            current when you update a plot.
+            A PDF shared last week can still show a plot you sold today. Give buyers a link where they can check availability, see the price and ask for a call.
           </p>
           <div className="stepList">
             {steps.map(([name, desc], i) => (
@@ -319,6 +352,7 @@ function Landing() {
           <img key={step} src={steps[step][2]} loading="lazy" alt={steps[step][3]} />
         </div>
       </section>
+      <Pricing />
       <section className="faq" id="faq">
         <div className="wrap faqBody">
           <div>
@@ -520,12 +554,15 @@ function Create({ close }) {
   );
 }
 function Workspace() {
+  const inbox = useRef(null);
+  const [showInbox, setShowInbox] = useState(false);
+  const [limit, setLimit] = useState(null);
   const [items, setItems] = useState(null),
     [error, setError] = useState(''),
     [creating, setCreating] = useState(false);
   useEffect(() => {
     request('')
-      .then((r) => setItems(r.projects))
+      .then(r => { setLimit(r.limit); setItems(r.projects); })
       .catch((e) => setError(e.message));
   }, []);
   return (
@@ -533,13 +570,18 @@ function Workspace() {
       <div className="eyebrow">{user === 'demo' ? 'Shared demo workspace' : 'Your workspace'}</div>
       <div className="bar titleRow">
         <h1>My projects</h1>
-        {items?.length > 0 && (
+        <button className="btn inboxShortcut" onClick={() => {
+          setShowInbox(true);
+          inbox.current.showModal();
+        }}>Enquiries</button>
+        {items?.length > 0 && items.length < limit && (
           <button className="btn" onClick={() => setCreating(true)}>
             <Icon name="plus" />
             New project
           </button>
         )}
       </div>
+      {items && items.length >= limit && <UpgradeNotice limit={limit} />}
       {user === 'demo' && (
         <p>Demo changes are shared. Use a separate account for private projects.</p>
       )}
@@ -549,19 +591,23 @@ function Workspace() {
         <p>Loading projects…</p>
       ) : items.length ? (
         <div className="cards">
-          {items.map(({ id, title, published, count }) => (
-            <a className="card" key={id} href={'/project/' + id}>
-              <MapPreview id={id} />
+          {items.map(item => (
+            <div className="card" key={item.id}>
+            <a href={'/project/' + item.id}>
+              <MapPreview id={item.id} />
               <div className="cardText">
-                <span className={published ? 'status' : 'status draft'}>
-                  {published ? 'Published' : 'Draft'}
+                <span className={item.published ? 'status' : 'status draft'}>
+                  {item.published ? 'Published' : 'Draft'}
                 </span>
-                <h3>{title}</h3>
+                <h3>{item.title}</h3>
                 <div className="bar">
-                  {count} plots <Icon name="arrow" />
+                  {item.count} plots <Icon name="arrow" />
                 </div>
               </div>
             </a>
+            <DeleteProject item={item} demo={user === 'demo'}
+              onDeleted={id => setItems(previous => previous.filter(p => p.id !== id))} />
+            </div>
           ))}
         </div>
       ) : (
@@ -575,6 +621,14 @@ function Workspace() {
           </button>
         </div>
       )}
+      <dialog className="workspaceInbox" ref={inbox} aria-label="Customer enquiries"
+        onClose={() => setShowInbox(false)}>
+        <div className="inboxTools">
+          <h2>Customer enquiries</h2>
+          <button aria-label="Close enquiries" onClick={() => inbox.current.close()}>✕</button>
+        </div>
+        {showInbox && <Enquiries sharedDemo={user === 'demo'} openPlot={openEnquiryPlot} />}
+      </dialog>
       {creating && <Create close={() => setCreating(false)} />}
     </main>
   );

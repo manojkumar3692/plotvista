@@ -346,7 +346,7 @@ export function start(host, plan, select, viewChange) {
   controls.rotateSpeed = 0.65;
   const compass = document.createElement('span');
   compass.className = 'layoutCompass';
-  compass.textContent = 'N ↑';
+  compass.textContent = 'N';
   compass.setAttribute('aria-label', 'North');
   compass.hidden = true;
   host.appendChild(compass);
@@ -415,7 +415,7 @@ export function start(host, plan, select, viewChange) {
     if (northAngle != null) {
       view.getWorldDirection(cameraDirection);
       const heading = Math.atan2(cameraDirection.x, -cameraDirection.z) * 180 / Math.PI;
-      compass.style.transform = 'rotate(' + (northAngle - heading) + 'deg)';
+      compass.style.setProperty('--bearing', (northAngle - heading) + 'deg');
     }
     if (moving || walk.moving()) {
       timer = setTimeout(
@@ -430,11 +430,16 @@ export function start(host, plan, select, viewChange) {
     const p = new T.Vector3();
     const overview = [];
     const closeView = ['Walk', 'Plot', 'Street'].includes(mode);
-    const currentPlot = closeView && showIds && (mode === 'Walk'
-      ? labelled.find(({ row }) => contains([eye.position.x, eye.position.z], row.shape))
-      : labelled.find(({ row }) => row === selected));
-    currentPlotLabel.hidden = !currentPlot?.label.textContent;
-    if (!currentPlotLabel.hidden) currentPlotLabel.textContent = 'Plot ' + currentPlot.label.textContent;
+    currentPlotLabel.hidden = true;
+    if (closeView && showIds) {
+      const currentPlot = mode === 'Walk'
+        ? labelled.find(({ row }) => contains([eye.position.x, eye.position.z], row.shape))
+        : labelled.find(({ row }) => row === selected);
+      if (currentPlot?.label.textContent) {
+        currentPlotLabel.textContent = 'Plot ' + currentPlot.label.textContent;
+        currentPlotLabel.hidden = false;
+      }
+    }
     const nearby = [];
     for (const { label, row, pt } of labelled) {
       if ((near && !closeView) || !showIds || !label.textContent) {
@@ -442,20 +447,29 @@ export function start(host, plan, select, viewChange) {
         continue;
       }
       p.copy(pt);
-      p.y = (raised.has(row.uid) ? TOP : LOW) + (row === selected ? 0.56 : 0.03);
-      if (homes.group.visible && homes.drawn.has(row.uid)) p.y = homes.drawn.get(row.uid) + 0.15;
-      if (closeView) p.y = homes.group.visible && homes.drawn.has(row.uid) ? p.y + 0.5 : 1.25;
-      const depth = closeView ? p.distanceTo(eye.position) : 0;
-      p.project(view);
-      label.classList.toggle('nearNumber', closeView);
-      label.hidden = p.z < -1 || p.z > 1 || Math.abs(p.x) > 0.99 || Math.abs(p.y) > 0.99;
+      const roof = homes.group.visible ? homes.drawn.get(row.uid) : undefined;
+      let depth = 0, badge = false;
+      if (closeView) {
+        const lift = T.MathUtils.clamp((6 - eye.position.y) / 4, 0, 1);
+        p.y = roof != null ? roof + 0.15 + lift * 0.5 : 0.27 + lift;
+        depth = p.distanceTo(eye.position);
+        badge = depth < 35 && eye.position.y < 10;
+        p.project(eye);
+      } else {
+        p.y = (raised.has(row.uid) ? TOP : LOW) + (row === selected ? 0.56 : 0.03);
+        if (roof != null) p.y = roof + 0.15;
+        p.project(camera);
+      }
+      label.classList.toggle('nearNumber', badge);
+      label.hidden = Math.abs(p.x) > 0.99 || Math.abs(p.y) > 0.99 ||
+        (closeView && (p.z < -1 || p.z > 1));
       if (label.hidden) continue;
       const x = ((p.x + 1) * width) / 2;
       const y = ((1 - p.y) * height) / 2;
       label.style.left = x + 'px';
       label.style.top = y + 'px';
       label.classList.toggle('picked', row === selected);
-      if (closeView) nearby.push({ label, x, y, depth, selected: row === selected });
+      if (closeView) nearby.push({ label, x, y, depth, badge, selected: row === selected });
       else if (row === selected) label.style.transform = '';
       else overview.push({ label, x, y, font: 13, em: label.textContent.length * 0.55 + 0.2 });
     }
@@ -463,10 +477,13 @@ export function start(host, plan, select, viewChange) {
       nearby.sort((a, b) => Number(b.selected) - Number(a.selected) || a.depth - b.depth);
       const visible = [];
       for (const item of nearby) {
-        item.label.style.transform = '';
-        item.label.hidden = visible.length >= 8 || visible.some(other =>
-          Math.abs(item.x - other.x) < 12 + 8 * Math.max(item.label.textContent.length, other.label.textContent.length)
-          && Math.abs(item.y - other.y) < 22);
+        const scale = item.badge || item.selected ? 1 : T.MathUtils.clamp(44 / item.depth, 0.76, 1);
+        item.label.style.transform = `translate(-50%, -50%) scale(${scale})`;
+        item.halfWidth = (item.label.textContent.length * 4 + (item.badge ? 7 : 1)) * scale;
+        item.halfHeight = (item.badge ? 11 : 7) * scale;
+        item.label.hidden = visible.some(other =>
+          Math.abs(item.x - other.x) < item.halfWidth + other.halfWidth &&
+          Math.abs(item.y - other.y) < item.halfHeight + other.halfHeight);
         if (!item.label.hidden) visible.push(item);
       }
     }

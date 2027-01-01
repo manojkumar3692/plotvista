@@ -145,6 +145,13 @@ class Projects:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS by_owner ON projects(owner,updated DESC)"
             )
+            from enquiries import initialize as initialize_enquiries
+            initialize_enquiries(db)
+            if database_url:
+                db.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS deleted_at BIGINT")
+            elif "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(projects)")}:
+                db.execute("ALTER TABLE projects ADD COLUMN deleted_at INTEGER")
+            # Include deleted samples here so a restart cannot recreate them.
             existing = {
                 r["doc_id"]
                 for r in db.execute(
@@ -153,7 +160,7 @@ class Projects:
                 )
             }
             for sample in (example, *additional):
-                if sample.get("docId") not in existing:
+                if sample.get("docId") not in existing and self.has_space(db, "demo"):
                     self.insert(db, sample["title"], sample, "demo")
 
     @contextmanager
@@ -184,14 +191,38 @@ class Projects:
         )
         return pid
 
+    @staticmethod
+    def project_limit(owner):
+        return 2 if owner == "demo" else 1
+
+    @classmethod
+    def has_space(cls, db, owner):
+        row = db.execute(
+            "SELECT COUNT(*) AS total FROM projects WHERE owner=? AND deleted_at IS NULL",
+            (owner,),
+        ).fetchone()
+        return row["total"] < cls.project_limit(owner)
+
+    @classmethod
+    def require_space(cls, db, owner):
+        if not cls.has_space(db, owner):
+            raise Problem(409, "Project limit reached. Upgrade on WhatsApp +919902376600. "
+                               "Support: manoj.officialmail@gmail.com")
+
     def create(self, title, plan, *, owner="demo"):
         with self.connect() as db:
+            # Serialize the final quota check across concurrent imports.
+            if self.database_url:
+                db.execute("SELECT pg_advisory_xact_lock(76431026, hashtext(?))", (owner,))
+            else:
+                db.execute("BEGIN IMMEDIATE")
+            self.require_space(db, owner)
             return self.insert(db, title, plan, owner)
 
     def listing(self, *, owner="demo"):
         with self.connect() as db:
             rows = db.execute(
-                "SELECT id,title,count,token IS NOT NULL AS published FROM projects WHERE owner=? ORDER BY updated DESC",
+                "SELECT id,title,count,version,token IS NOT NULL AS published FROM projects WHERE owner=? AND deleted_at IS NULL ORDER BY updated DESC",
                 (owner,),
             )
             return [dict(row) for row in rows]
@@ -199,7 +230,7 @@ class Projects:
     @staticmethod
     def find(db, pid, owner, suffix=""):
         row = db.execute(
-            "SELECT * FROM projects WHERE id=? AND owner=?" + suffix, (pid, owner)
+            "SELECT * FROM projects WHERE id=? AND owner=? AND deleted_at IS NULL" + suffix, (pid, owner)
         ).fetchone()
         if not row:
             raise Problem(404, "Project not found.")
@@ -228,6 +259,12 @@ class Projects:
                     409,
                     "This project changed in another window. Reload it before editing again.",
                 )
+            if action == "delete":
+                db.execute(
+                    "UPDATE projects SET deleted_at=?,token=NULL,version=version+1 WHERE id=? AND owner=?",
+                    (time.time_ns(), pid, owner),
+                )
+                return version + 1, None
             token = row["token"]
             if action in ("rate", "north", "frontage"):
                 plan = json.loads(row["plan"])
