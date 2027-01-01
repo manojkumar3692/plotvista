@@ -14,7 +14,7 @@ import {
 } from './projects.jsx';
 import { roadSides, facingText } from './frontage.js';
 import { PlotFinder, inventoryFor, filterPlots, areaText } from './plotFinder.jsx';
-import { start } from './scene.js';
+import { start, TOUR_MS } from './scene.js';
 import { overlapMap, validate } from './validation.js';
 import { homes, soldHome } from './houses.js';
 import { prepareInterest, sendInterest } from './interest.cjs';
@@ -480,10 +480,10 @@ function InterestDialog({ current, onClose }) {
   );
 }
 
-function Details({ current, lookup, rate, facing, facts, unit }) {
+function Details({ current, lookup, rate, facing, facts, unit, headlinePrice }) {
   const { row, shownSize, shownNumber, estimated, guessed, details, status, price } =
     current;
-  const {area, total, approximate} = facts || {};
+  const {area, approximate} = facts || {};
   const normalized = area ? areaText(area, unit) : '';
   const sourceSize = !!live || shownSize === detailOf(row).size;
   return (
@@ -491,6 +491,7 @@ function Details({ current, lookup, rate, facing, facts, unit }) {
       <h2>
         {shownNumber ? 'Plot ' + (editable ? shownNumber : current.label) : 'Unnumbered plot'}
       </h2>
+      {headlinePrice && <div className="plotPrice">{headlinePrice}<small>{facts.total != null ? 'Total plot price' : 'Listed price'}</small></div>}
       {guessed && (
         <div className="inferred">
           {editable && row.idBetween
@@ -555,9 +556,7 @@ function Details({ current, lookup, rate, facing, facts, unit }) {
             </div>
           )}
           {rate && <div>Price per sq ft<b>₹{Number(rate).toLocaleString('en-IN')}</b></div>}
-          {!editable && rate && <div>Total plot price<b>{total !== null && Number.isFinite(total)
-            ? (approximate ? '≈ ₹' : '₹') + total.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''}</b></div>}
-          {price && (
+          {price && price !== headlinePrice && (
             <div>
               Price<b>{price}</b>
             </div>
@@ -835,6 +834,9 @@ function ProjectRateForm({ project, rate, onSave }) {
 }
 
 function App() {
+  const [intro,setIntro] = useState(() =>
+    !editable && live && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'loading' : null
+  );
   const [preview, setPreview] = useState(null);
   const [minimized, setMinimized] = useState(false);
   const [settings, setSettings] = useState(() => ({
@@ -965,6 +967,10 @@ function App() {
   const sides = React.useMemo(() => detail ? roadSides(detail.shape, data.roads, orientation.northDegrees) : [],
     [detail, orientation.northDegrees]);
   const mainEdge = detail && orientation.mainFrontages[detail.uid];
+  const facts = current && !editable ? inventory.find(p=>p.row===detail) : null;
+  const headlinePrice = facts && (Number.isFinite(facts.total)
+    ? '₹'+facts.total.toLocaleString('en-IN',{maximumFractionDigits:2}) : current.price);
+  const areaLabel = facts?.area && !facts.approximate ? areaText(facts.area,areaUnit) : '';
   useEffect(() => {
     viewer.current?.north(northDraft ?? orientation.northDegrees);
   }, [northDraft, orientation.northDegrees, gpu]);
@@ -1032,21 +1038,40 @@ function App() {
         }
         if (next !== 'Plan') setNorthDraft(null);
         setMode(next);
-      });
+      }, intro ? {
+        begin() { setIntro('playing'); },
+        finish() { setIntro(null); }
+      } : null);
       viewer.current.north(orientation.northDegrees);
       setGpu(true);
       return () => viewer.current.dispose();
     } catch (err) {
       console.error(err);
+      setIntro(null);
       setGpu(false);
     }
   }, [data]);
+  useEffect(() => {
+    if (!intro) return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const skip = () => viewer.current?.skipIntro();
+    const escape = e => { if (e.key === 'Escape') skip(); };
+    window.addEventListener('keydown',escape);
+    reduced.addEventListener('change',skip);
+    return () => {
+      window.removeEventListener('keydown',escape);
+      reduced.removeEventListener('change',skip);
+    };
+  },[!!intro]);
   useEffect(() => {
     viewer.current?.settings(settings);
   }, [settings]);
   useEffect(() => {
     viewer.current?.update(records, editable, report?.issues, highlights);
   }, [records, report, highlights]);
+  useEffect(()=>{
+    if (!editable) viewer.current?.annotate(current,sides,mainEdge,areaLabel);
+  },[current,sides,mainEdge,areaLabel]);
   useEffect(() => {
     if (!initialProject) return;
     const url = new URL(location.href);
@@ -1118,12 +1143,20 @@ function App() {
     if (!busy) setPanel(false);
   }
   return (
-    <main className={[(site?'hasSite':''),canCompare?'sourceEnabled':''].join(' ')}>
+    <main className={[(site?'hasSite':''),canCompare?'sourceEnabled':'',intro?'introducing':''].join(' ')}>
+      {intro && <div className={'projectIntro '+intro} style={{'--tour-duration':TOUR_MS+'ms'}}>
+        <div className="introTitle">
+          <span>Welcome to</span>
+          <h2>{data.title}</h2>
+        </div>
+        <button autoFocus onClick={()=>viewer.current?.skipIntro()}>Skip intro <span aria-hidden="true">→</span></button>
+        <div className="introProgress" aria-hidden="true"/>
+      </div>}
       {site && showSite && <LocationView services={mapServices} browserKey={mapsBrowserKey} key={site.lat+','+site.lng} site={site} title={data.title}
         back={mode === 'Plan' ? 'top view' : '3D'} onClose={() => setShowSite(false)}
         endpoint={live ? window.location.pathname+'/surroundings' : project && '/api/projects/'+project.id+'/surroundings'}
         share={live ? window.location.origin + window.location.pathname : project?.link} />}
-      <header inert={editing && layout!=='scene'} className={project ? 'projectHeader' : ''}>
+      <header inert={!!intro || (editing && layout!=='scene')} className={project ? 'projectHeader' : ''}>
         <div className="identity">
           <a
             className="brandMark"
@@ -1246,7 +1279,7 @@ function App() {
           )}
         </div>
       </header>
-      <div className={'layoutWorkspace '+layout}>
+      <div inert={!!intro} className={'layoutWorkspace '+layout}>
       {canCompare && opened && <Original project={project} reference={data.reference} layout={layout}
         change={changeLayout} selected={current} demo={sharedDemo} editing={editing}/>}
       <section inert={layout==='original' || (layout==='split' && editing)}
@@ -1367,7 +1400,7 @@ function App() {
             >
               {minimized && <div className="plotBar">
                 <button aria-expanded="false" onClick={() => setMinimized(false)}>
-                  {current.label ? 'Plot ' + current.label : current.ref} · Details
+                  {current.label ? 'Plot ' + current.label : current.ref} · {headlinePrice || 'Details'}
                 </button>
                 <button onClick={() => reset(mode)}>Full layout</button>
               </div>}
@@ -1391,7 +1424,7 @@ function App() {
                 />
                 </span>
               </div>
-              <Details facts={inventory.find(p => p.row === detail)} unit={areaUnit} current={current} lookup={lookup} rate={rate}
+              <Details facts={facts} headlinePrice={headlinePrice} unit={areaUnit} current={current} lookup={lookup} rate={rate}
                 facing={facingText(sides, mainEdge, current.facing)} />
               {editable && project && sides.length > 1 && <label>Main road frontage
                 <select disabled={orientationBusy} value={sides.find(s => s.edges.includes(mainEdge))?.edges[0] ?? ''}

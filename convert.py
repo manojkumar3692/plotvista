@@ -457,6 +457,19 @@ def layered_plan(scale, total, segments, labels):
             row = models[i]
             if "edgeLabels" in parsed:
                 row["edgeLabels"] = parsed["edgeLabels"]
+                # Label indices must refer to the final clipped ring, not the
+                # simplified polygon used when inferring neighbouring rows.
+                from row_rules import label_edge
+                ring = row["shape"][0]
+                lines = [geo.LineString([a, ring[(j+1) % len(ring)]]) for j,a in enumerate(ring)]
+                readings = {}
+                for label in dims.get(i, []):
+                    side = label_edge(lines, label)
+                    if side is not None:
+                        readings.setdefault(side, set()).add(float(label[0]))
+                lengths = {str(j): next(iter(v)) for j,v in readings.items() if len(v)==1}
+                if lengths:
+                    row["edgeMetres"] = lengths
             if "idBetween" in parsed:
                 row["suggestNumber"] = parsed["number"]
                 row["idBetween"] = parsed["idBetween"]

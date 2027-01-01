@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import enquiries
+import superadmin
 import originals
 from surroundings import explore, geoapify_key
 from map_location import resolve_location
@@ -211,8 +212,11 @@ class Customer(Handler):
         if not match:
             return self.reply(404, {})
         token, since = match.groups()
+        audience = re.search(r"(?:^|;\s*)plot_audience=([a-f0-9]{32})(?:;|$)", self.headers.get("Cookie", ""))
+        browser = audience[1] if audience else secrets.token_hex(16) if since is None else None
         try:
-            data = self.server.projects.public(token, int(since) if since else None)
+            data = self.server.projects.public(token, int(since) if since else None,
+                                               browser=browser if since is None else None)
         except Problem as err:
             if since or err.status != 404:
                 raise
@@ -223,21 +227,17 @@ class Customer(Handler):
             )
         # Check publication above before registering a view, even on an unchanged plan.
         headers = {}
-        cookie = re.search(
-            r"(?:^|;\s*)plot_viewer=([a-f0-9]{32})(?:;|$)",
-            self.headers.get("Cookie", ""),
-        )
         if since is None:
             data["live"]["interestEnabled"] = True
             data["live"]["tabId"] = secrets.token_hex(16)
-            if not cookie:
+            if not audience:
                 secure = "; Secure" if self.server.origin.startswith("https:") else ""
                 headers["Set-Cookie"] = (
-                    f"plot_viewer={secrets.token_hex(16)}; Path=/p/{token}; HttpOnly; SameSite=Lax{secure}"
+                    f"plot_audience={browser}; Path=/p/; HttpOnly; SameSite=Lax; Max-Age=7776000{secure}"
                 )
             return self.page(data, headers)
         count = self.server.viewers.update(
-            token, cookie[1] if cookie else None, self.headers.get("X-Plot-View", "")
+            token, browser, self.headers.get("X-Plot-View", "")
         )
         if count is not None:
             headers["X-Plot-Viewers"] = str(count)
@@ -269,6 +269,9 @@ class Admin(Handler):
             return self.reply(403, {})
         store = self.server.projects
         path = urlsplit(self.path).path
+        if path == "/superadmin":
+            page = superadmin.page(self.server.operator, self.headers.get("Cookie", ""))
+            return self.reply(200, page, "text/html")
         if path in (
             "/neighborhood.png",
             "/map-preview.png",
@@ -282,6 +285,8 @@ class Admin(Handler):
                 return self.reply(302, location="/login")
             if user and path in ("/login", "/signup"):
                 return self.reply(302, location="/workspace")
+            if user and path == "/workspace":
+                superadmin.record_admin(store,user)
             info = encode({"user": user, "aiEnabled": bool(user and api_key())}).replace("<", r"\u003c").encode()
             return self.reply(
                 200, self.server.home.replace(b"__HOME_STATE__", info, 1), "text/html"
@@ -316,6 +321,7 @@ class Admin(Handler):
             return self.reply(404, {})
         pid = match[1]
         plan, edits, version, token = store.admin(pid, owner=user)
+        superadmin.record_admin(store,user)
         self.page(
             {
                 "editable": True,
@@ -369,6 +375,14 @@ class Admin(Handler):
 
     def post(self):
         store = self.server.projects
+        if self.path in ("/superadmin/login", "/superadmin/logout"):
+            payload = self.payload()
+            if not isinstance(payload, dict):
+                raise Problem(400, "Invalid request.")
+            header = self.server.operator.session(
+                self.headers.get("Cookie", ""), payload if self.path.endswith("/login") else None,
+                hasattr(self.server, "admin_origin"))
+            return self.reply(200, {"ok": True}, headers={"Set-Cookie": header})
         if self.path in ("/api/auth/signup", "/api/auth/login", "/api/auth/logout"):
             accounts = self.server.accounts
             cookie = self.headers.get("Cookie", "")
@@ -485,6 +499,7 @@ def main():
             service.backend_host = os.environ["RENDER_EXTERNAL_HOSTNAME"]
             service.projects = Projects(None, example, [second], database_url=database_url())
             service.accounts = Accounts(service.projects)
+            service.operator = superadmin.Operator(service.projects)
             service.viewers = PlotViewers()
             service.example, service.home, service.shell = example, home, shell
             service.serve_forever()
@@ -500,6 +515,7 @@ def main():
             database_url=database_url(),
         )
         admin.accounts = Accounts(admin.projects)
+        admin.operator = superadmin.Operator(admin.projects)
         admin.home = home
         admin.shell = viewer.shell = shell
         admin.origin = viewer.origin = origin

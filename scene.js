@@ -1,3 +1,4 @@
+import { plotOverlay } from './plotOverlay.js';
 import { contains, streets, parkPoint, distance } from './site.cjs';
 import { neighbourhood } from './houses.js';
 import { createLife, wind } from './life.js';
@@ -235,7 +236,9 @@ function scenery(plan, scene, windTime) {
   return { landscape, roadMaterial, softMap: map };
 }
 
-export function start(host, plan, select, viewChange) {
+export const TOUR_MS = 7500;
+
+export function start(host, plan, select, viewChange, introduction = null) {
   const scene = new T.Scene(),
     camera = new T.OrthographicCamera(-1, 1, 1, -1, 0.1, 3500);
   const renderer = new T.WebGLRenderer({
@@ -356,6 +359,7 @@ export function start(host, plan, select, viewChange) {
   currentPlotLabel.className = 'currentPlotLabel';
   currentPlotLabel.hidden = true;
   host.appendChild(currentPlotLabel);
+  const measurements = plotOverlay(host);
   const labelled = plan.plots.map((row) => {
     const label = document.createElement('span');
     label.className = 'number';
@@ -374,6 +378,8 @@ export function start(host, plan, select, viewChange) {
     tween = 0;
   let mode = '3D',
     initial = true;
+  let opening = introduction;
+  let openingView, openingStart;
   function arrange() {
     const mobile = width < 690;
     const ang = mode === 'Plan' ? 0 : mobile ? -0.96 : 0.39;
@@ -396,9 +402,110 @@ export function start(host, plan, select, viewChange) {
     const target = new T.Vector3(centreX * ca + centreZ * sa, 0, centreZ * ca - centreX * sa);
     return { ang, phi, zoom: fit, target };
   }
+  function prepareOpening(end) {
+    const center = [end.target.x,end.target.z];
+    const point = ([x,z]) => new T.Vector3(x,0,z);
+    const plots = plan.plots.map(row => row.anchor);
+    const closest = (points, to) => points.reduce((a,b) =>
+      distance(a,to) <= distance(b,to) ? a : b);
+    const park = parkPoint(plan);
+    const destination = park || center;
+    // Pick a stretch of road approaching the park rather than crossing the
+    // entire site at street zoom. Some imports only have road outlines.
+    let start, junction, best = Infinity;
+    const span = Math.max(width,height)/end.zoom;
+    function consider(a,b) {
+      const length = distance(a,b);
+      if (!length) return;
+      const score = distance(b,destination) - Math.min(length,span*.18)*.45;
+      if (score >= best) return;
+      best = score;
+      junction = point(b);
+      start = junction.clone().lerp(point(a),Math.min(1,span*.2/length));
+    }
+    for (const line of ways.drives) {
+      const steps = Math.max(3,Math.round(span*.18/5.6));
+      for (let i=0;i<line.length;i++) {
+        consider(line[Math.max(0,i-steps)],line[i]);
+        consider(line[Math.min(line.length-1,i+steps)],line[i]);
+      }
+    }
+    if (!start) {
+      for (const [ring] of plan.roads) {
+        ring.forEach((a,i)=>{
+          const b = ring[(i+1)%ring.length];
+          consider(a,b);
+          consider(b,a);
+        });
+      }
+    }
+    const block = point(closest(plots,center));
+    start ||= point(ways.centres.length ? closest(ways.centres,center) : plots[0]);
+    junction ||= start.clone().lerp(block,.5);
+    const green = park ? point(park) : junction.clone().lerp(block,.5);
+    // Frame several real plot centres just inside the residential area.
+    const toward = green.clone().lerp(block,park ? .38 : .8);
+    const target = [toward.x,toward.z];
+    const group = plots.slice().sort((a,b)=>distance(a,target)-distance(b,target)).slice(0,5);
+    const homes = group.reduce((sum,p)=>sum.add(point(p)),new T.Vector3()).divideScalar(group.length);
+    // Fit the initial overhead frame independently of the tilted final view.
+    const ang = end.ang - .32, phi = .16;
+    const c = Math.cos(ang), s = Math.sin(ang);
+    let halfWidth = 1, halfHeight = 1;
+    for (const [x,z] of corners) {
+      const dx = x-end.target.x, dz = z-end.target.z;
+      halfWidth = Math.max(halfWidth, Math.abs(dx*c-dz*s));
+      halfHeight = Math.max(halfHeight, Math.abs(dx*s+dz*c));
+    }
+    const zoom = .82 * Math.min(width/(2*halfWidth),height/(2*halfHeight));
+    const path = new T.CatmullRomCurve3([end.target,start,junction,green,homes,end.target]);
+    const close = Math.min(end.zoom*4.8, Math.max(end.zoom*1.6,Math.min(width,height)/45));
+    // Time, zoom, tilt and heading, in the same order as the path points.
+    const stops = [
+      [0,zoom,phi,ang],
+      [.23,close*.8,1.00,end.ang-.21],
+      [.39,close,1.08,end.ang-.10],
+      [.56,close*.82,.87,end.ang+.06],
+      [.74,close*1.12,.98,end.ang+.17],
+      [1,end.zoom,end.phi,end.ang]
+    ];
+    openingView = {path,stops};
+  }
+  function openingPose(t) {
+    const {path,stops} = openingView;
+    let i = 0;
+    while (i < stops.length-2 && t>stops[i+1][0]) i++;
+    const a = stops[i], b = stops[i+1];
+    const u = (t-a[0])/(b[0]-a[0]);
+    const ease = u*u*(3-2*u);
+    const blend = (x,y) => x+(y-x)*ease;
+    const progress = i===0 ? u*u*(2-u) : i===stops.length-2 ? u*(1+u-u*u) : u;
+    path.getPoint((i+progress)/(stops.length-1),controls.target);
+    camera.zoom = Math.exp(blend(Math.log(a[1]),Math.log(b[1])));
+    camera.updateProjectionMatrix();
+    camera.position.setFromSphericalCoords(950,blend(a[2],b[2]),blend(a[3],b[3])).add(controls.target);
+    camera.lookAt(controls.target);
+  }
+  function skipIntro() {
+    if (!opening) return;
+    const done = opening.finish;
+    opening = null;
+    if (openingView) {
+      openingPose(1);
+      controls.update();
+      openingView = null;
+    }
+    done();
+    schedule();
+  }
   function draw(now) {
     frame = 0;
     if (document.hidden || !width || !height) return;
+    if (opening && openingView) {
+      const t = openingStart == null ? 0 : Math.max(0,(now-openingStart)/TOUR_MS);
+      if (t >= 1) skipIntro();
+      else openingPose(t);
+    }
     const delta = last ? Math.min(0.09, (now - last) / 1000) : 0;
     last = now;
     const moving = options.motion && mode !== 'Plan' && !document.querySelector('dialog[open]');
@@ -412,6 +519,14 @@ export function start(host, plan, select, viewChange) {
       eye.lookAt(orbit.target);
     }
     renderer.render(scene, view);
+    if (opening && openingView) {
+      if (openingStart == null) {
+        openingStart = performance.now();
+        opening.begin();
+      }
+      schedule();
+      return;
+    }
     if (northAngle != null) {
       view.getWorldDirection(cameraDirection);
       const heading = Math.atan2(cameraDirection.x, -cameraDirection.z) * 180 / Math.PI;
@@ -441,6 +556,7 @@ export function start(host, plan, select, viewChange) {
       }
     }
     const nearby = [];
+    const overlapsHouse = homes.labelMask(selected,view,width,height);
     for (const { label, row, pt } of labelled) {
       if ((near && !closeView) || !showIds || !label.textContent) {
         label.hidden = true;
@@ -466,6 +582,10 @@ export function start(host, plan, select, viewChange) {
       if (label.hidden) continue;
       const x = ((p.x + 1) * width) / 2;
       const y = ((1 - p.y) * height) / 2;
+      if (row !== selected && overlapsHouse?.(x,y,label.textContent.length*4.2+(badge?10:3),badge?13:9)) {
+        label.hidden = true;
+        continue;
+      }
       label.style.left = x + 'px';
       label.style.top = y + 'px';
       label.classList.toggle('picked', row === selected);
@@ -488,6 +608,10 @@ export function start(host, plan, select, viewChange) {
       }
     }
     if (overview.length) fitOverviewLabels(overview);
+    const measured = !adminView && selected && !['Walk','Park'].includes(mode) ? selected : null;
+    const lift = near ? .269 : (raised.has(selected?.uid) ? TOP : LOW) + .55;
+    measurements.draw(measured,view,width,height,lift,
+      showIds && !near && !homes.drawn.has(selected?.uid),near ? nearby : overview);
   }
   function schedule() {
     clearTimeout(timer);
@@ -548,7 +672,10 @@ export function start(host, plan, select, viewChange) {
     });
     const oldFit = fit;
     const params = arrange();
-    if (near && selected && (mode === 'Plot' || mode === 'Street')) visit(mode);
+    if (opening) {
+      prepareOpening(params);
+      schedule();
+    } else if (near && selected && (mode === 'Plot' || mode === 'Street')) visit(mode);
     else if (near) {
       perspective();
       schedule();
@@ -809,6 +936,11 @@ export function start(host, plan, select, viewChange) {
   el.addEventListener('pointerdown', down);
   el.addEventListener('pointerup', up);
   return {
+    skipIntro,
+    annotate(record,sides,mainEdge,area) {
+      measurements.set(record,sides,mainEdge,area);
+      schedule();
+    },
     update(records, admin, issues, matches) {
       rows = records;
       adminView = admin;
@@ -857,6 +989,33 @@ export function start(host, plan, select, viewChange) {
         Math.min(17, Math.min(width, height) / Math.max(46, extent * 3.9))
       );
       const angle = controls.getAzimuthalAngle();
+      if (!adminView) {
+        // Frame the selected boundary inside the space above the phone sheet
+        // or beside the desktop card, keeping a margin for the adjacent lots.
+        const mobile = width <= 690;
+        const left = mobile ? 12 : 308, right = mobile ? 48 : 78;
+        const top = mobile ? 104 : 82;
+        const bottom = mobile ? Math.min(height*.44,330)+44 : 66;
+        const availableW = Math.max(120,width-left-right);
+        const availableH = Math.max(110,height-top-bottom);
+        const ca = Math.cos(angle), sa = Math.sin(angle);
+        const phi = Math.min(controls.getPolarAngle(),.94);
+        let halfX = 1, halfY = 1;
+        for (const [x,z] of row.shape[0]) {
+          const dx=x-target.x,dz=z-target.z;
+          halfX=Math.max(halfX,Math.abs(dx*ca-dz*sa));
+          halfY=Math.max(halfY,Math.abs(dx*sa+dz*ca)*Math.cos(phi));
+        }
+        const focusZoom=T.MathUtils.clamp(Math.min(availableW/(halfX*3.15),availableH/(halfY*3.25)),
+          fit,controls.maxZoom);
+        const side=(right-left)/(2*focusZoom);
+        const forward=(bottom-top)/(2*focusZoom*Math.cos(phi));
+        target.x+=ca*side+sa*forward;
+        target.z+=-sa*side+ca*forward;
+        target.y+=.55;
+        fly({target,zoom:focusZoom,phi},620);
+        return;
+      }
       if (width < 690) {
         const dz = Math.min(height * 0.12, 82) / zoom / Math.cos(controls.getPolarAngle());
         target.add(new T.Vector3(Math.sin(angle) * dz, 0, Math.cos(angle) * dz));

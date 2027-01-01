@@ -6,7 +6,7 @@ export const soldHome = (row) => (parseInt(row.uid.slice(-1), 16) % 2 ? 'Villa' 
 
 // Pack the small architectural details into shared, flat-shaded geometries.
 // One instanced mesh per finish, rather than a draw call per window or post.
-export function kit() {
+export function kit(bounds) {
   const positions = [],
     colors = [];
   const cube = new T.BoxGeometry().toNonIndexed(),
@@ -22,13 +22,17 @@ export function kit() {
     else obj.quaternion.copy(rotation);
     obj.updateMatrix();
     paint.set(color);
+    const box = bounds && new T.Box3();
     for (let i = 0; i < g.attributes.position.count; i++) {
       point.fromBufferAttribute(g.attributes.position, i).applyMatrix4(obj.matrix);
+      if (box) box.expandByPoint(point);
       positions.push(point.x, point.y, point.z);
       colors.push(paint.r, paint.g, paint.b);
     }
+    if (box) bounds.push(box);
   }
   function tri(a, b, c, color) {
+    if (bounds) bounds.push(new T.Box3().setFromArray([...a,...b,...c]));
     positions.push(...a, ...b, ...c);
     paint.set(color);
     for (let i = 0; i < 3; i++) colors.push(paint.r, paint.g, paint.b);
@@ -69,9 +73,9 @@ const ivory = '#fff5df',
   walnut = '#623823',
   metal = '#23394a',
   slate = '#495a63';
-export function architecture(kind) {
-  const body = kit(),
-    glass = kit();
+export function architecture(kind, bounds) {
+  const body = kit(bounds),
+    glass = kit(bounds);
   const { box, ball, bar, tri } = body;
   // The whole garden, eaves and steps are confined to an 8 by 10 local rectangle.
   box(0, 0.04, 0, 7.96, 0.08, 9.96, '#7cab63');
@@ -288,13 +292,15 @@ export function neighbourhood(scene, roads) {
       let batch = batches.get(model);
       if (!batch && !list.length) continue;
       if (!batch) {
-        const meshes = architecture(model).map((g, i) => {
+        const bounds = [];
+        const meshes = architecture(model,bounds).map((g, i) => {
           const m = new T.InstancedMesh(g, i ? glazing : cladding, records.length);
           m.receiveShadow = m.castShadow = true;
           group.add(m);
           return m;
         });
-        batch = { meshes, rows: [] };
+        const envelope = bounds.reduce((box,part)=>box.union(part),new T.Box3());
+        batch = { meshes, bounds, envelope, rows: [] };
         batches.set(model, batch);
       }
       const { meshes, rows } = batch;
@@ -322,8 +328,30 @@ export function neighbourhood(scene, roads) {
     }
     return true;
   }
+  // Test the screen rectangle of a label against only the selected instance.
+  // Working in model space handles rotation, perspective and near-plane clipping.
+  const instance = new T.Matrix4(), clip = new T.Matrix4(), crop = new T.Matrix4();
+  const frustum = new T.Frustum();
+  function labelMask(row, camera, width, height) {
+    if (!row || !group.visible || !drawn.has(row.uid)) return null;
+    for (const {meshes,rows,bounds,envelope} of batches.values()) {
+      const index = rows.indexOf(row);
+      if (index < 0) continue;
+      meshes[0].getMatrixAt(index,instance);
+      clip.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+        .multiply(meshes[0].matrixWorld).multiply(instance);
+      return (x,y,halfW,halfH) => {
+        crop.makeScale(width/(2*halfW),height/(2*halfH),1);
+        crop.setPosition((width/2-x)/halfW,(y-height/2)/halfH,0);
+        frustum.setFromProjectionMatrix(crop.multiply(clip));
+        return frustum.intersectsBox(envelope) && bounds.some(box=>frustum.intersectsBox(box));
+      };
+    }
+    return null;
+  }
   return {
     site,
+    labelMask,
     sync,
     group,
     drawn,
