@@ -1,3 +1,4 @@
+import { plotOverlay } from './plotOverlay.js';
 import { contains, streets, parkPoint, distance } from './site.cjs';
 import { neighbourhood } from './houses.js';
 import { createLife, wind } from './life.js';
@@ -358,6 +359,7 @@ export function start(host, plan, select, viewChange, introduction = null) {
   currentPlotLabel.className = 'currentPlotLabel';
   currentPlotLabel.hidden = true;
   host.appendChild(currentPlotLabel);
+  const measurements = plotOverlay(host);
   const labelled = plan.plots.map((row) => {
     const label = document.createElement('span');
     label.className = 'number';
@@ -554,6 +556,7 @@ export function start(host, plan, select, viewChange, introduction = null) {
       }
     }
     const nearby = [];
+    const overlapsHouse = homes.labelMask(selected,view,width,height);
     for (const { label, row, pt } of labelled) {
       if ((near && !closeView) || !showIds || !label.textContent) {
         label.hidden = true;
@@ -579,6 +582,10 @@ export function start(host, plan, select, viewChange, introduction = null) {
       if (label.hidden) continue;
       const x = ((p.x + 1) * width) / 2;
       const y = ((1 - p.y) * height) / 2;
+      if (row !== selected && overlapsHouse?.(x,y,label.textContent.length*4.2+(badge?10:3),badge?13:9)) {
+        label.hidden = true;
+        continue;
+      }
       label.style.left = x + 'px';
       label.style.top = y + 'px';
       label.classList.toggle('picked', row === selected);
@@ -601,6 +608,10 @@ export function start(host, plan, select, viewChange, introduction = null) {
       }
     }
     if (overview.length) fitOverviewLabels(overview);
+    const measured = !adminView && selected && !['Walk','Park'].includes(mode) ? selected : null;
+    const lift = near ? .269 : (raised.has(selected?.uid) ? TOP : LOW) + .55;
+    measurements.draw(measured,view,width,height,lift,
+      showIds && !near && !homes.drawn.has(selected?.uid),near ? nearby : overview);
   }
   function schedule() {
     clearTimeout(timer);
@@ -926,6 +937,10 @@ export function start(host, plan, select, viewChange, introduction = null) {
   el.addEventListener('pointerup', up);
   return {
     skipIntro,
+    annotate(record,sides,mainEdge,area) {
+      measurements.set(record,sides,mainEdge,area);
+      schedule();
+    },
     update(records, admin, issues, matches) {
       rows = records;
       adminView = admin;
@@ -974,6 +989,33 @@ export function start(host, plan, select, viewChange, introduction = null) {
         Math.min(17, Math.min(width, height) / Math.max(46, extent * 3.9))
       );
       const angle = controls.getAzimuthalAngle();
+      if (!adminView) {
+        // Frame the selected boundary inside the space above the phone sheet
+        // or beside the desktop card, keeping a margin for the adjacent lots.
+        const mobile = width <= 690;
+        const left = mobile ? 12 : 308, right = mobile ? 48 : 78;
+        const top = mobile ? 104 : 82;
+        const bottom = mobile ? Math.min(height*.44,330)+44 : 66;
+        const availableW = Math.max(120,width-left-right);
+        const availableH = Math.max(110,height-top-bottom);
+        const ca = Math.cos(angle), sa = Math.sin(angle);
+        const phi = Math.min(controls.getPolarAngle(),.94);
+        let halfX = 1, halfY = 1;
+        for (const [x,z] of row.shape[0]) {
+          const dx=x-target.x,dz=z-target.z;
+          halfX=Math.max(halfX,Math.abs(dx*ca-dz*sa));
+          halfY=Math.max(halfY,Math.abs(dx*sa+dz*ca)*Math.cos(phi));
+        }
+        const focusZoom=T.MathUtils.clamp(Math.min(availableW/(halfX*3.15),availableH/(halfY*3.25)),
+          fit,controls.maxZoom);
+        const side=(right-left)/(2*focusZoom);
+        const forward=(bottom-top)/(2*focusZoom*Math.cos(phi));
+        target.x+=ca*side+sa*forward;
+        target.z+=-sa*side+ca*forward;
+        target.y+=.55;
+        fly({target,zoom:focusZoom,phi},620);
+        return;
+      }
       if (width < 690) {
         const dz = Math.min(height * 0.12, 82) / zoom / Math.cos(controls.getPolarAngle());
         target.add(new T.Vector3(Math.sin(angle) * dz, 0, Math.cos(angle) * dz));

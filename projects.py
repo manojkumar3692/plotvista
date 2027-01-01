@@ -1,5 +1,6 @@
 """Persistent project drafts and a read-only projection for published viewers."""
 
+import hashlib
 import json
 import re
 import secrets
@@ -89,7 +90,7 @@ def public_details(plot, edit):
         values.update({k: edit[k] for k in LIMITS})
     # Existing printed lengths and their explanation may be shown when unchanged.
     if values["size"] == size:
-        for key in ("method", "edgeLabels"):
+        for key in ("method", "edgeLabels", "edgeMetres"):
             if key in plot:
                 values[key] = plot[key]
     return values
@@ -358,11 +359,11 @@ class Projects:
             )
             return version + 1, token
 
-    def public(self, token, since=None):
+    def public(self, token, since=None, *, browser=None):
         with self.connect() as db:
             # Check the revision without reading the full drawing on every poll.
             if not self.database_url:
-                db.execute("BEGIN")
+                db.execute("BEGIN IMMEDIATE" if browser else "BEGIN")
             row = db.execute(
                 "SELECT version FROM projects WHERE token=?" + (" FOR SHARE" if self.database_url else ""), (token,)
             ).fetchone()
@@ -371,8 +372,22 @@ class Projects:
             if row["version"] == since:
                 return None
             row = db.execute(
-                "SELECT version,plan,edits FROM projects WHERE token=?", (token,)
+                "SELECT id,version,plan,edits FROM projects WHERE token=?", (token,)
             ).fetchone()
+            if browser and since is None:
+                # Keep reporting failures independent from the public page.
+                db.execute("SAVEPOINT record_visit")
+                try:
+                    visitor = hashlib.sha256(browser.encode()).hexdigest()
+                    db.execute("""INSERT INTO project_visits(project_id,visitor,opens,last_seen)
+                        VALUES (?,?,1,?) ON CONFLICT(project_id,visitor) DO UPDATE SET
+                        opens=project_visits.opens+1,last_seen=excluded.last_seen""",
+                        (row["id"], visitor, int(time.time())))
+                except Exception:
+                    db.execute("ROLLBACK TO SAVEPOINT record_visit")
+                    import logging
+                    logging.warning("Project visit unavailable")
+                db.execute("RELEASE SAVEPOINT record_visit")
         plan = json.loads(row["plan"])
         edits = json.loads(row["edits"])
         update = {

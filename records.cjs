@@ -55,6 +55,7 @@ function recordsFor(plan, edits) {
       ...value,
       method: edit?.method ?? row.method,
       edgeLabels: edit?.edgeLabels ?? row.edgeLabels,
+      edgeMetres: edit?.edgeMetres ?? row.edgeMetres,
       ref: 'B' + String(i + 1).padStart(3, '0'),
       label: (guessed ? '~' : '') + shownNumber,
       shownNumber,
@@ -103,7 +104,7 @@ function customerPlan(plan, edits = {}) {
     if (typeof row.mainRoad === 'boolean') safe.mainRoad = row.mainRoad;
     if (Number.isFinite(row.roadWidthFt) && row.roadWidthFt > 0) safe.roadWidthFt = row.roadWidthFt;
     if (publicDetails.size === detailOf(row).size) {
-      for (const k of ['unit', 'size', 'method', 'edgeLabels']) if (k in row) safe[k] = row[k];
+      for (const k of ['unit', 'size', 'method', 'edgeLabels', 'edgeMetres']) if (k in row) safe[k] = row[k];
     }
     return safe;
   });

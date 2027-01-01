@@ -480,10 +480,10 @@ function InterestDialog({ current, onClose }) {
   );
 }
 
-function Details({ current, lookup, rate, facing, facts, unit }) {
+function Details({ current, lookup, rate, facing, facts, unit, headlinePrice }) {
   const { row, shownSize, shownNumber, estimated, guessed, details, status, price } =
     current;
-  const {area, total, approximate} = facts || {};
+  const {area, approximate} = facts || {};
   const normalized = area ? areaText(area, unit) : '';
   const sourceSize = !!live || shownSize === detailOf(row).size;
   return (
@@ -491,6 +491,7 @@ function Details({ current, lookup, rate, facing, facts, unit }) {
       <h2>
         {shownNumber ? 'Plot ' + (editable ? shownNumber : current.label) : 'Unnumbered plot'}
       </h2>
+      {headlinePrice && <div className="plotPrice">{headlinePrice}<small>{facts.total != null ? 'Total plot price' : 'Listed price'}</small></div>}
       {guessed && (
         <div className="inferred">
           {editable && row.idBetween
@@ -555,9 +556,7 @@ function Details({ current, lookup, rate, facing, facts, unit }) {
             </div>
           )}
           {rate && <div>Price per sq ft<b>₹{Number(rate).toLocaleString('en-IN')}</b></div>}
-          {!editable && rate && <div>Total plot price<b>{total !== null && Number.isFinite(total)
-            ? (approximate ? '≈ ₹' : '₹') + total.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''}</b></div>}
-          {price && (
+          {price && price !== headlinePrice && (
             <div>
               Price<b>{price}</b>
             </div>
@@ -968,6 +967,10 @@ function App() {
   const sides = React.useMemo(() => detail ? roadSides(detail.shape, data.roads, orientation.northDegrees) : [],
     [detail, orientation.northDegrees]);
   const mainEdge = detail && orientation.mainFrontages[detail.uid];
+  const facts = current && !editable ? inventory.find(p=>p.row===detail) : null;
+  const headlinePrice = facts && (Number.isFinite(facts.total)
+    ? '₹'+facts.total.toLocaleString('en-IN',{maximumFractionDigits:2}) : current.price);
+  const areaLabel = facts?.area && !facts.approximate ? areaText(facts.area,areaUnit) : '';
   useEffect(() => {
     viewer.current?.north(northDraft ?? orientation.northDegrees);
   }, [northDraft, orientation.northDegrees, gpu]);
@@ -1066,6 +1069,9 @@ function App() {
   useEffect(() => {
     viewer.current?.update(records, editable, report?.issues, highlights);
   }, [records, report, highlights]);
+  useEffect(()=>{
+    if (!editable) viewer.current?.annotate(current,sides,mainEdge,areaLabel);
+  },[current,sides,mainEdge,areaLabel]);
   useEffect(() => {
     if (!initialProject) return;
     const url = new URL(location.href);
@@ -1394,7 +1400,7 @@ function App() {
             >
               {minimized && <div className="plotBar">
                 <button aria-expanded="false" onClick={() => setMinimized(false)}>
-                  {current.label ? 'Plot ' + current.label : current.ref} · Details
+                  {current.label ? 'Plot ' + current.label : current.ref} · {headlinePrice || 'Details'}
                 </button>
                 <button onClick={() => reset(mode)}>Full layout</button>
               </div>}
@@ -1418,7 +1424,7 @@ function App() {
                 />
                 </span>
               </div>
-              <Details facts={inventory.find(p => p.row === detail)} unit={areaUnit} current={current} lookup={lookup} rate={rate}
+              <Details facts={facts} headlinePrice={headlinePrice} unit={areaUnit} current={current} lookup={lookup} rate={rate}
                 facing={facingText(sides, mainEdge, current.facing)} />
               {editable && project && sides.length > 1 && <label>Main road frontage
                 <select disabled={orientationBusy} value={sides.find(s => s.edges.includes(mainEdge))?.edges[0] ?? ''}

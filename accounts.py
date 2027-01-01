@@ -38,6 +38,8 @@ class Accounts:
                 db.execute("""CREATE TABLE IF NOT EXISTS accounts (
                     username TEXT PRIMARY KEY, salt BLOB NOT NULL, verifier BLOB NOT NULL
                 )""")
+            from superadmin import initialize as initialize_reporting
+            initialize_reporting(db)
             if not db.execute(
                 "SELECT 1 FROM accounts WHERE username='demo'"
             ).fetchone():
