@@ -2002,3 +2002,39 @@ dialog.splitEdit {position:fixed;inset:0 0 0 44%;margin:auto;max-height:calc(100
   .sourceEnabled .map .selection {max-height:min(43dvh,360px)}
   .sourceEnabled .map .searchbox:has(.selection) {width:calc(100% - 76px)}
 }
+
+/* The title and controls leave the camera viewport at its final size. */
+.introducing > header,.introducing > footer,.introducing .map > :not(.viewer),
+.introducing .viewer > :not(canvas) {visibility:hidden}
+.projectIntro {
+  position:fixed;inset:0;z-index:50;isolation:isolate;overflow:hidden;
+  background:linear-gradient(to bottom,#fbfbf7 0%,#fbfbf7dc 10%,transparent 32%,transparent 78%,#fbfbf7 100%);
+}
+.introTitle {
+  position:absolute;top:max(5dvh,env(safe-area-inset-top));left:5%;width:90%;text-align:center;
+  text-shadow:0 1px 14px #fff,0 2px 4px #fff;
+}
+.introTitle > span {font-size:11px;font-weight:650;text-transform:uppercase;letter-spacing:.25em;color:var(--teal)}
+.introTitle h2 {font-size:clamp(28px,4.4vw,60px);line-height:1.08;margin:7px auto 0;max-width:26em;text-wrap:balance;overflow-wrap:anywhere}
+.projectIntro button {
+  position:absolute;right:max(20px,env(safe-area-inset-right));bottom:max(22px,env(safe-area-inset-bottom));
+  padding:0 18px;min-height:44px;color:white;background:var(--teal);border-radius:24px;
+  box-shadow:0 4px 18px #16352a26;font-size:14px
+}
+.projectIntro button span {font-size:19px}
+.introProgress {position:absolute;bottom:0;left:0;right:0;height:3px;background:var(--teal);transform-origin:left;transform:scaleX(0)}
+.projectIntro.playing .introProgress {animation:introProgress var(--tour-duration) linear forwards}
+.projectIntro.playing .introTitle {animation:introTitle 3s ease both}
+@keyframes introProgress {to {transform:scaleX(1)}}
+@keyframes introTitle {
+  0% {opacity:.3;transform:translateY(8px)}
+  18%,70% {opacity:1;transform:none}
+  96%,100% {opacity:0;transform:translateY(-8px)}
+}
+@media (max-height:480px) {
+  .introTitle {top:10px}
+  .introTitle h2 {font-size:24px;margin-top:2px}
+}
+@media (prefers-reduced-motion:reduce) {
+  .projectIntro.playing .introTitle,.projectIntro.playing .introProgress {animation:none}
+}

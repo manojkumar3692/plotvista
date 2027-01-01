@@ -14,7 +14,7 @@ import {
 } from './projects.jsx';
 import { roadSides, facingText } from './frontage.js';
 import { PlotFinder, inventoryFor, filterPlots, areaText } from './plotFinder.jsx';
-import { start } from './scene.js';
+import { start, TOUR_MS } from './scene.js';
 import { overlapMap, validate } from './validation.js';
 import { homes, soldHome } from './houses.js';
 import { prepareInterest, sendInterest } from './interest.cjs';
@@ -835,6 +835,9 @@ function ProjectRateForm({ project, rate, onSave }) {
 }
 
 function App() {
+  const [intro,setIntro] = useState(() =>
+    !editable && live && !matchMedia('(prefers-reduced-motion: reduce)').matches ? 'loading' : null
+  );
   const [preview, setPreview] = useState(null);
   const [minimized, setMinimized] = useState(false);
   const [settings, setSettings] = useState(() => ({
@@ -1032,15 +1035,31 @@ function App() {
         }
         if (next !== 'Plan') setNorthDraft(null);
         setMode(next);
-      });
+      }, intro ? {
+        begin() { setIntro('playing'); },
+        finish() { setIntro(null); }
+      } : null);
       viewer.current.north(orientation.northDegrees);
       setGpu(true);
       return () => viewer.current.dispose();
     } catch (err) {
       console.error(err);
+      setIntro(null);
       setGpu(false);
     }
   }, [data]);
+  useEffect(() => {
+    if (!intro) return;
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+    const skip = () => viewer.current?.skipIntro();
+    const escape = e => { if (e.key === 'Escape') skip(); };
+    window.addEventListener('keydown',escape);
+    reduced.addEventListener('change',skip);
+    return () => {
+      window.removeEventListener('keydown',escape);
+      reduced.removeEventListener('change',skip);
+    };
+  },[!!intro]);
   useEffect(() => {
     viewer.current?.settings(settings);
   }, [settings]);
@@ -1118,12 +1137,20 @@ function App() {
     if (!busy) setPanel(false);
   }
   return (
-    <main className={[(site?'hasSite':''),canCompare?'sourceEnabled':''].join(' ')}>
+    <main className={[(site?'hasSite':''),canCompare?'sourceEnabled':'',intro?'introducing':''].join(' ')}>
+      {intro && <div className={'projectIntro '+intro} style={{'--tour-duration':TOUR_MS+'ms'}}>
+        <div className="introTitle">
+          <span>Welcome to</span>
+          <h2>{data.title}</h2>
+        </div>
+        <button autoFocus onClick={()=>viewer.current?.skipIntro()}>Skip intro <span aria-hidden="true">→</span></button>
+        <div className="introProgress" aria-hidden="true"/>
+      </div>}
       {site && showSite && <LocationView services={mapServices} browserKey={mapsBrowserKey} key={site.lat+','+site.lng} site={site} title={data.title}
         back={mode === 'Plan' ? 'top view' : '3D'} onClose={() => setShowSite(false)}
         endpoint={live ? window.location.pathname+'/surroundings' : project && '/api/projects/'+project.id+'/surroundings'}
         share={live ? window.location.origin + window.location.pathname : project?.link} />}
-      <header inert={editing && layout!=='scene'} className={project ? 'projectHeader' : ''}>
+      <header inert={!!intro || (editing && layout!=='scene')} className={project ? 'projectHeader' : ''}>
         <div className="identity">
           <a
             className="brandMark"
@@ -1246,7 +1273,7 @@ function App() {
           )}
         </div>
       </header>
-      <div className={'layoutWorkspace '+layout}>
+      <div inert={!!intro} className={'layoutWorkspace '+layout}>
       {canCompare && opened && <Original project={project} reference={data.reference} layout={layout}
         change={changeLayout} selected={current} demo={sharedDemo} editing={editing}/>}
       <section inert={layout==='original' || (layout==='split' && editing)}
