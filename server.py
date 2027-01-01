@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from accounts import Accounts
 from ai_config import api_key
-from projects import Problem, Projects, checked_title, encode
+from projects import Problem, Projects, checked_rate, checked_title, encode
 
 ROOT = Path(__file__).resolve().parent
 ADDRESS = "127.0.0.1"
@@ -325,16 +325,20 @@ class Admin(Handler):
             return self.reply(200, self.convert())
         target = urlsplit(self.path)
         if target.path == "/api/projects":
-            name = checked_title(parse_qs(target.query).get("name", [""])[0])
+            params = parse_qs(target.query)
+            name = checked_title(params.get("name", [""])[0])
+            rate = checked_rate(params.get("pricePerSqFt", [""])[0])
             if self.headers.get_content_type() == "application/json":
                 if self.payload() != {"sample": True}:
                     raise Problem(400, "Choose a plan.")
                 plan = self.server.example
             else:
                 plan = self.convert()
+            if rate:
+                plan = {**plan, "pricePerSqFt": rate}
             return self.reply(201, {"id": store.create(name, plan, owner=user)})
         match = re.fullmatch(
-            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish)|plots/([a-f0-9]{16}))",
+            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish|rate|north|frontage)|plots/([a-f0-9]{16}))",
             self.path,
         )
         if not match:

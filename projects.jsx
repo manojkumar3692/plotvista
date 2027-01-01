@@ -63,7 +63,7 @@ export function SignOut() {
   );
 }
 
-export function useCustomerUpdates(live, setEdits, plotUid) {
+export function useCustomerUpdates(live, setEdits, setRate, setOrientation, plotUid) {
   const [connected, setConnected] = useState(true);
   const [presence, setPresence] = useState(null);
   const version = useRef(live?.version);
@@ -103,6 +103,8 @@ export function useCustomerUpdates(live, setEdits, plotUid) {
           const next = await response.json();
           if (stopped || active !== controller) return;
           setEdits(next.edits);
+          if (next.orientation) setOrientation(next.orientation);
+          if ("pricePerSqFt" in next) setRate(next.pricePerSqFt);
           version.current = next.version;
         }
         reportLeave = false;
@@ -156,7 +158,7 @@ export function useCustomerUpdates(live, setEdits, plotUid) {
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [live, setEdits, plotUid]);
+  }, [live, setEdits, setRate, setOrientation, plotUid]);
   return { connected, viewers: plotUid && presence?.uid === plotUid ? presence.count : null };
 }
 
@@ -212,6 +214,7 @@ export function Projects({ project, onCreate }) {
 export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
   const [useAI, setUseAI] = useState(!!aiEnabled);
   const [name, setName] = useState('');
+  const [rate, setRate] = useState('');
   const [file, setFile] = useState(null);
   const [sample, setSample] = useState(false);
   const [error, setError] = useState('');
@@ -222,7 +225,7 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
     setBusy(true);
     try {
       if (!name.trim()) throw Error('Enter a project name.');
-      const path = '?' + new URLSearchParams({ name: name.trim() });
+      const path = '?' + new URLSearchParams({ name: name.trim(), ...(rate && { pricePerSqFt: rate }) });
       let result;
       if (sample) result = await request(path, { sample: true });
       else {
@@ -257,6 +260,12 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
             placeholder="Enter the name customers will see"
             onChange={(e) => setName(e.target.value)}
           />
+        </label>
+        <label>
+          Price per sq ft (₹, optional)
+          <input type="text" inputMode="decimal" maxLength={13} pattern="[0-9]{1,10}([.][0-9]{1,2})?"
+            title="Enter an amount with up to two decimal places" placeholder="e.g. 2500"
+            value={rate} onChange={e => setRate(e.target.value)} />
         </label>
         <label>
           Layout source

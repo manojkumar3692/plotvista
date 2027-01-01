@@ -75,6 +75,9 @@ function customerPlan(plan, edits = {}) {
   // Explicitly select public fields. Omit the PDF, size estimates and review evidence.
   const copy = {};
   for (const key of [
+    'pricePerSqFt',
+    'northDegrees',
+    'mainFrontages',
     'title',
     'scale',
     'total',

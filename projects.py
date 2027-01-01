@@ -17,6 +17,9 @@ LIMITS = {
     "details": 400,
 }
 PUBLIC_PLAN = [
+    "pricePerSqFt",
+    "northDegrees",
+    "mainFrontages",
     "title",
     "scale",
     "total",
@@ -42,6 +45,12 @@ class Problem(Exception):
 
 def encode(data):
     return json.dumps(data, allow_nan=False, separators=(",", ":"))
+
+
+def checked_rate(value):
+    if not isinstance(value, str) or (value and not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,2})?", value)):
+        raise Problem(400, "Enter a valid price per sq ft.")
+    return value
 
 
 def checked_title(value):
@@ -220,6 +229,34 @@ class Projects:
                     "This project changed in another window. Reload it before editing again.",
                 )
             token = row["token"]
+            if action in ("rate", "north", "frontage"):
+                plan = json.loads(row["plan"])
+                value = payload.get("value")
+                if action == "north":
+                    if type(value) != int or not 0 <= value < 360:
+                        raise Problem(400, "Choose a north angle from 0 to 359 degrees.")
+                    plan["northDegrees"] = value
+                elif action == "frontage":
+                    uid = payload.get("plot")
+                    plot = next((p for p in plan["plots"] if p["uid"] == uid), None)
+                    if plot is None:
+                        raise Problem(404, "Plot not found.")
+                    choices = plan.setdefault("mainFrontages", {})
+                    if value is None:
+                        choices.pop(uid, None)
+                    elif type(value) == int and 0 <= value < len(plot["shape"][0]):
+                        choices[uid] = value
+                    else:
+                        raise Problem(400, "Choose a plot boundary.")
+                elif checked_rate(value):
+                    plan["pricePerSqFt"] = value
+                else:
+                    plan.pop("pricePerSqFt", None)
+                db.execute(
+                    "UPDATE projects SET plan=?,updated=?,version=version+1 WHERE id=? AND owner=?",
+                    (encode(plan), time.time_ns(), pid, owner),
+                )
+                return version + 1, token
             edits = json.loads(row["edits"])
             if action == "publish":
                 token = token or secrets.token_urlsafe(24)
@@ -272,6 +309,9 @@ class Projects:
             "edits": public_records(plan["plots"], edits),
         }
         if since is not None:
+            update["orientation"] = {"northDegrees": plan.get("northDegrees"),
+                                     "mainFrontages": plan.get("mainFrontages", {})}
+            update["pricePerSqFt"] = plan.get("pricePerSqFt", "")
             return update
         safe = {k: plan[k] for k in PUBLIC_PLAN if k in plan}
         safe["plots"] = [{k: p[k] for k in GEOMETRY} for p in plan["plots"]]

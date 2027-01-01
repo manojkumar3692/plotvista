@@ -344,6 +344,18 @@ export function start(host, plan, select, viewChange) {
   controls.zoomToCursor = true;
   controls.zoomSpeed = 1.35;
   controls.rotateSpeed = 0.65;
+  const compass = document.createElement('span');
+  compass.className = 'layoutCompass';
+  compass.textContent = 'N ↑';
+  compass.setAttribute('aria-label', 'North');
+  compass.hidden = true;
+  host.appendChild(compass);
+  let northAngle = null;
+  const cameraDirection = new T.Vector3();
+  const currentPlotLabel = document.createElement('span');
+  currentPlotLabel.className = 'currentPlotLabel';
+  currentPlotLabel.hidden = true;
+  host.appendChild(currentPlotLabel);
   const labelled = plan.plots.map((row) => {
     const label = document.createElement('span');
     label.className = 'number';
@@ -400,6 +412,11 @@ export function start(host, plan, select, viewChange) {
       eye.lookAt(orbit.target);
     }
     renderer.render(scene, view);
+    if (northAngle != null) {
+      view.getWorldDirection(cameraDirection);
+      const heading = Math.atan2(cameraDirection.x, -cameraDirection.z) * 180 / Math.PI;
+      compass.style.transform = 'rotate(' + (northAngle - heading) + 'deg)';
+    }
     if (moving || walk.moving()) {
       timer = setTimeout(
         () => {
@@ -412,24 +429,46 @@ export function start(host, plan, select, viewChange) {
     dirty = false;
     const p = new T.Vector3();
     const overview = [];
+    const closeView = ['Walk', 'Plot', 'Street'].includes(mode);
+    const currentPlot = closeView && showIds && (mode === 'Walk'
+      ? labelled.find(({ row }) => contains([eye.position.x, eye.position.z], row.shape))
+      : labelled.find(({ row }) => row === selected));
+    currentPlotLabel.hidden = !currentPlot?.label.textContent;
+    if (!currentPlotLabel.hidden) currentPlotLabel.textContent = 'Plot ' + currentPlot.label.textContent;
+    const nearby = [];
     for (const { label, row, pt } of labelled) {
-      if (near || !showIds || !label.textContent) {
+      if ((near && !closeView) || !showIds || !label.textContent) {
         label.hidden = true;
         continue;
       }
       p.copy(pt);
       p.y = (raised.has(row.uid) ? TOP : LOW) + (row === selected ? 0.56 : 0.03);
       if (homes.group.visible && homes.drawn.has(row.uid)) p.y = homes.drawn.get(row.uid) + 0.15;
-      p.project(camera);
-      label.hidden = Math.abs(p.x) > 0.99 || Math.abs(p.y) > 0.99;
+      if (closeView) p.y = homes.group.visible && homes.drawn.has(row.uid) ? p.y + 0.5 : 1.25;
+      const depth = closeView ? p.distanceTo(eye.position) : 0;
+      p.project(view);
+      label.classList.toggle('nearNumber', closeView);
+      label.hidden = p.z < -1 || p.z > 1 || Math.abs(p.x) > 0.99 || Math.abs(p.y) > 0.99;
       if (label.hidden) continue;
       const x = ((p.x + 1) * width) / 2;
       const y = ((1 - p.y) * height) / 2;
       label.style.left = x + 'px';
       label.style.top = y + 'px';
       label.classList.toggle('picked', row === selected);
-      if (row === selected) label.style.transform = '';
+      if (closeView) nearby.push({ label, x, y, depth, selected: row === selected });
+      else if (row === selected) label.style.transform = '';
       else overview.push({ label, x, y, font: 13, em: label.textContent.length * 0.55 + 0.2 });
+    }
+    if (nearby.length) {
+      nearby.sort((a, b) => Number(b.selected) - Number(a.selected) || a.depth - b.depth);
+      const visible = [];
+      for (const item of nearby) {
+        item.label.style.transform = '';
+        item.label.hidden = visible.length >= 8 || visible.some(other =>
+          Math.abs(item.x - other.x) < 12 + 8 * Math.max(item.label.textContent.length, other.label.textContent.length)
+          && Math.abs(item.y - other.y) < 22);
+        if (!item.label.hidden) visible.push(item);
+      }
     }
     if (overview.length) fitOverviewLabels(overview);
   }
@@ -844,6 +883,11 @@ export function start(host, plan, select, viewChange) {
     trees(value) {
       landscape.visible = value;
       renderer.shadowMap.needsUpdate = true;
+      schedule();
+    },
+    north(degrees) {
+      northAngle = degrees;
+      compass.hidden = degrees == null;
       schedule();
     },
     ids(value) {

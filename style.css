@@ -1853,3 +1853,41 @@ button.issueNote:hover {
   width: 16px;
   flex: none;
 }
+
+.number.nearNumber, .currentPlotLabel {
+  color: white;
+  background: #17483e;
+  border-radius: 5px;
+  padding: 3px 6px;
+  pointer-events: none;
+}
+.currentPlotLabel {
+  position: absolute;
+  bottom: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-weight: 650;
+}
+
+.layoutCompass {
+  position: absolute;
+  left: 18px;
+  top: 38%;
+  padding: 8px;
+  border-radius: 50%;
+  background: white;
+  color: #17483e;
+  font-weight: 700;
+  pointer-events: none;
+}
+.northSetup {
+  position: absolute;
+  z-index: 4;
+  bottom: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 90%);
+  padding: 14px;
+}
+.northSetup label, .northSetup input { display: block; width: 100%; }
+.northSetup button { margin-left: 8px; }
