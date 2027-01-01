@@ -200,3 +200,25 @@ To replace the bundled example, run `.venv/bin/python make_scene.py plan.pdf --t
 The server reads `PLOT_DATABASE_URL` or the local private configuration written by **Connect Supabase.command**. Without either, it uses SQLite. On macOS, open the command and paste the Session pooler URI from the Supabase **Connect** dialog, then enter the database password at the hidden prompt. The helper checks the encrypted connection and saves the setting under the ignored data directory.
 
 For cutover, pause writes to the source database, then run `.venv/bin/python migrate_persistence.py data/projects.sqlite3` before starting the service with Postgres. Supply the active SQLite path if the server uses a custom `PLOT_DB`. The migration verifies records in one database transaction and aborts if a matching ID has different contents. Keep the SQLite file as the pre-migration backup. Startup and migration use the private `plotvista` schema. Existing comparison images travel with their project plans. Login sessions still expire on server restart.
+
+### Neighbourhood explorer
+
+Saved projects with a location offer Nearby, Drive time and Commute in the online viewer.
+
+#### Google Maps and Geoapify beta
+
+The loopback server reads the browser demo key from `data/google_maps_demo_key` and the server-only Geoapify key from `data/geoapify_api_key`. Both files are Git ignored. Restart Python after configuration. The environment variables `GOOGLE_MAPS_BROWSER_KEY` and `GEOAPIFY_API_KEY` take precedence. Hosted deployments need their own environment settings. Never put the Geoapify key into a client bundle. Use a separate website-restricted Google browser key for deployment. The [Google demo key](https://developers.google.com/maps/documentation/javascript/demo-key) is for prototypes only.
+
+With both services configured, Google provides the interactive map, satellite imagery and personal commute searches. Select **Use standard map** for Leaflet and Geoapify commute search. Personal searches and routes go to the selected provider on demand and stay out of the project cache. Without Geoapify, Google mode uses Google Places and Routes on demand.
+
+Shared landmarks come from OpenStreetMap via Overpass. Geoapify provides landmark driving routes and the 5- and 15-minute areas in one combined isoline request. The 30-minute option is local only and uses the public Valhalla demo. Distances in the landmark list are straight-line estimates. Drive times exclude live traffic.
+
+The first successful lookup saves public landmarks, routes and areas in the neighbourhood table in SQLite or Supabase. Cache keys use the project coordinates, destination and provider as applicable. Moving a pin selects a different dataset. Identical pins can reuse public results. No scheduled refresh runs, so results can become outdated. The cache excludes Google data, buyer addresses and personal routes. Map loads still count toward the map provider quota.
+
+### Original layouts
+
+Open **Original** in an admin project. Use **Split view** at widths of 960 px and above to keep the source on the left while editing on the right. On smaller screens toggle views. The plot editor also offers **View original layout** and **Back to edit**. Use the wheel, pinch or the zoom buttons and drag to pan.
+
+New project uploads retain the exact file. Older projects may have only an importer crop. Use **Choose original** and **Attach original** to add a matching file once without reimporting or overwriting edits. Check the file before attaching. The workspace serves rendered page previews only to the project owner. All demo logins share that account, so use public samples there. Customers and exported customer layouts do not receive the file.
+
+The default is the private project database (SQLite locally or the private Postgres schema on Supabase). The project_originals table is created at startup. To use Supabase Storage for future files, create a dedicated private bucket without public read policies, allow PDF, PNG and JPEG up to 8 MB, and set the Python service variables PLOT_ORIGINALS_BUCKET, SUPABASE_URL and SUPABASE_SECRET_KEY. Keep the bucket and credentials configured while files are stored there. Only the server accesses Storage. Project deletion removes the retained file. Original previews require Pillow and pypdfium2 from requirements.txt.

@@ -51,7 +51,7 @@ function listedPrice(value) {
 
 // Trace from the middle of a frontage through a continuous road to a park.
 function acrossFromPark(row, sides, plan) {
-  if (!plan.parks.length || !sides.length) return null;
+  if (!plan.parks?.length || !sides.length) return null;
   const ring = row.shape[0];
   return sides.some(side => side.edges.some(edge => {
     const [x,y] = ring[edge], [a,b] = ring[(edge+1)%ring.length];
@@ -69,14 +69,25 @@ function acrossFromPark(row, sides, plan) {
   }));
 }
 
-export function inventoryFor(plan, records, rate, orientation) {
+// Plot geometry stays fixed as live availability and prices change.
+const frontageCache = new WeakMap();
+function frontage(row, plan, north) {
+  const cached = frontageCache.get(row);
+  if (cached?.plan === plan && cached.north === north) return cached;
+  const sides = roadSides(row.shape, plan.roads, north);
+  const result = { plan, north, sides, park: acrossFromPark(row, sides, plan) };
+  frontageCache.set(row, result);
+  return result;
+}
+
+export function inventoryFor(plan, records, rate, orientation, withFrontage) {
   return records.map(record => {
     const { row, size, status } = record;
     const measured = areaInSquareFeet(size, row.shape);
     const approximate = !measured && plan.scale > 0 && !plan.raster;
     const area = measured || (approximate ? outlineArea(row.shape) : null);
-    const total = area && rate ? Math.round(area * Number(rate) * 100) / 100 : null;
-    const sides = roadSides(row.shape, plan.roads, orientation.northDegrees ?? 0);
+    const total = measured && rate ? Math.round(area * Number(rate) * 100) / 100 : null;
+    const { sides, park } = withFrontage ? frontage(row, plan, orientation.northDegrees ?? 0) : { sides: [] };
     const main = sides.find(s => s.edges.includes(orientation.mainFrontages[row.uid]));
     const facing = orientation.northDegrees == null ? record.facing :
       (sides.length === 1 ? sides[0].direction : main?.direction || record.facing);
@@ -85,7 +96,7 @@ export function inventoryFor(plan, records, rate, orientation) {
       return gap === 2 || gap === 6 || gap === 3 || gap === 5;
     })) : null;
     return { row, status, area, approximate, total, budget: total ?? listedPrice(record.price),
-      facing: facing || null, corner, park: acrossFromPark(row, sides, plan),
+      facing: facing || null, corner, park,
       mainRoad: row.mainRoad ?? null, width: row.roadWidthFt ?? null };
   });
 }
@@ -122,7 +133,8 @@ export function PlotFinder({ inventory, initial, unit, onApply }) {
   const update = (key, value) => setDraft(prev => ({ ...prev, [key]: value }));
   const { matches, unknown } = filterPlots(inventory, draft);
   const ranges = [['budget','Budget (₹ lakh)',100000], ['area','Plot area',units[areaUnit]], ['width','Road width (ft)',1]];
-  const invalid = ranges.some(([key]) => draft[key+'Min'] != null && draft[key+'Max'] != null &&
+  const negative = ranges.some(([key]) => draft[key+'Min'] < 0 || draft[key+'Max'] < 0);
+  const invalid = negative || ranges.some(([key]) => draft[key+'Min'] != null && draft[key+'Max'] != null &&
     draft[key+'Min'] > draft[key+'Max']);
   const faces = directions.filter(dir => inventory.some(p => p.facing === dir));
   const chosen = draft.facing || [];
@@ -143,7 +155,7 @@ export function PlotFinder({ inventory, initial, unit, onApply }) {
             return <label key={end}>{end}
               <input key={factor} type="number" min="0" step="any" inputMode="decimal" placeholder="Any"
                 defaultValue={value == null ? '' : Number((value/factor).toFixed(6))}
-                onChange={e => update(key+end, e.target.value === '' ? null : Math.max(0,Number(e.target.value))*factor)} />
+                onChange={e => update(key+end, e.target.value === '' ? null : Number(e.target.value)*factor)} />
             </label>;
           })}
         </div>
@@ -160,12 +172,13 @@ export function PlotFinder({ inventory, initial, unit, onApply }) {
           <input type="checkbox" checked={!!draft[key]} onChange={e => update(key,e.target.checked)} />{label}
         </label>)}
     </section>
-    {inventory.some(p => p.approximate) && <small>Approximate areas use the scaled plot outline.</small>}
-    {invalid && <p role="alert">Minimum must be less than or equal to maximum.</p>}
+    {inventory.some(p => p.approximate) && <small>Approximate areas use the scaled outline and are excluded from price calculations.</small>}
+    {invalid && <p role="alert">{negative ? 'Enter a positive value or zero.' : 'Minimum must be less than or equal to maximum.'}</p>}
     {!!unknown.length && <p>{unknown.length} plots have missing details. Browse them separately in results.</p>}
     <div className="finderActions">
       <button className="check" onClick={() => onApply(null,areaUnit)}>Reset</button>
-      <button className="primary" disabled={invalid} onClick={() => onApply(draft,areaUnit)}>
+      <button className="primary" disabled={invalid} onClick={() => onApply(Object.entries(draft).some(([key,value]) =>
+        key === 'facing' ? value.length : value != null && value !== false) ? draft : null,areaUnit)}>
         Show {matches.length} {matches.length === 1 ? 'plot' : 'plots'}
       </button>
     </div>

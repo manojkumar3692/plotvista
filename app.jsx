@@ -1,3 +1,5 @@
+import { Original } from './original.jsx';
+import { LocationForm, LocationView } from './location.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -32,6 +34,7 @@ const {
   aiEnabled,
   plan: data,
   project: initialProject,
+  mapsBrowserKey, mapServices,
   sharedDemo,
   live,
   edits: initialEdits,
@@ -109,11 +112,13 @@ function loadEdits(plan) {
   } catch {}
   return savedValues(plan, saved || plan.saved);
 }
+// Capture the head before the Maps SDK adds scripts and styles.
+const standaloneHead = document.head.cloneNode(true);
 function download(plan, edits, admin) {
   const copy = admin
     ? { ...plan, saved: edits, revision: crypto.randomUUID() }
     : customerPlan(plan, edits);
-  const head = document.head.cloneNode(true);
+  const head = standaloneHead;
 
   const state = document.getElementById('layout').cloneNode(false);
   state.textContent = JSON.stringify({ editable: admin, plan: copy }).replace(/</g, '\\u003c');
@@ -135,7 +140,7 @@ function download(plan, edits, admin) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-function Editor({ current, edit, onSave, onCancel, project }) {
+function Editor({ current, edit, onSave, onCancel, project, split, hidden, openOriginal }) {
   const { row, ref: boundary } = current;
   const [form, setForm] = useState(() => detailOf(row, edit));
   const [dismissed, dismiss] = useState(!!edit?.dismissed);
@@ -156,9 +161,11 @@ function Editor({ current, edit, onSave, onCancel, project }) {
   const dialog = useRef(null);
   useEffect(() => {
     const el = dialog.current;
-    el.showModal();
+    if (hidden) return;
+    if (split) el.show();
+    else el.showModal();
     return () => el.close();
-  }, []);
+  }, [split,hidden]);
   function field(key) {
     return {
       value: form[key],
@@ -180,7 +187,7 @@ function Editor({ current, edit, onSave, onCancel, project }) {
     <dialog
       ref={dialog}
       onCancel={(e) => (saving ? e.preventDefault() : onCancel())}
-      className="editDialog"
+      className={split ? "editDialog splitEdit" : "editDialog"}
     >
       <div className="modal">
         <div className="between">
@@ -188,6 +195,7 @@ function Editor({ current, edit, onSave, onCancel, project }) {
           <Action name="close" title="Close editor" disabled={saving} onClick={onCancel} />
         </div>
         <h2>Edit plot details</h2>
+        {openOriginal && !split && <button className="link" disabled={saving} onClick={openOriginal}>View original layout</button>}
         <form
           className="edit"
           onSubmit={(e) => {
@@ -837,6 +845,9 @@ function App() {
   const toggle = (key) => setSettings((s) => ({ ...s, [key]: !s[key] }));
   const [comparing, setComparing] = useState(false);
   const [interested, setInterested] = useState(false);
+  const [site, setSite] = useState(data.location || null);
+  const [showSite, setShowSite] = useState(false);
+  useEffect(() => { if (!site) setShowSite(false); }, [site]);
   const [rate, setRate] = useState(data.pricePerSqFt ?? '');
   const [orientation, setOrientation] = useState(() => ({
     northDegrees: data.northDegrees ?? null, mainFrontages: data.mainFrontages || {}
@@ -864,6 +875,19 @@ function App() {
     finally { setOrientationBusy(false); }
   }
   const [project, setProject] = useState(initialProject);
+  const canCompare = editable && !!(project || data.reference);
+  const [layout,setLayout] = useState('scene');
+  const [opened,setOpened] = useState(false);
+  function changeLayout(next) {
+    setOpened(true);
+    setLayout(next);
+  }
+  useEffect(()=>{
+    const narrow = matchMedia('(max-width: 959px)');
+    function adjust() { if(narrow.matches) setLayout(prev=>prev==='split'?'original':prev); }
+    narrow.addEventListener('change',adjust);
+    return ()=>narrow.removeEventListener('change',adjust);
+  },[]);
   const [edits, setEdits] = useState(() => initialEdits ?? loadEdits(data));
   const [mode, setMode] = useState('3D'),
     [trees, setTrees] = useState(true),
@@ -885,8 +909,9 @@ function App() {
   const [filters, setFilters] = useState(null);
   const [areaUnit, setAreaUnit] = useState('sq ft');
   const [browseUnknown, setBrowseUnknown] = useState(false);
-  const inventory = React.useMemo(() => editable ? [] : inventoryFor(data, records, rate, orientation),
-    [records, rate, orientation]);
+  const withFrontage = panel === 'finder' || !!filters;
+  const inventory = React.useMemo(() => editable ? [] : inventoryFor(data, records, rate, orientation, withFrontage),
+    [records, rate, orientation, withFrontage]);
   const results = React.useMemo(() => filters && filterPlots(inventory, filters), [inventory, filters]);
   const missingGroup = browseUnknown && !!results?.unknown.length;
   const resultRows = results && (missingGroup ? results.unknown : results.matches);
@@ -936,7 +961,7 @@ function App() {
     groups[0][0] ||
     records[0];
   const current = detail && records.find((r) => r.row === detail);
-  const { connected, viewers } = useCustomerUpdates(live, setEdits, setRate, setOrientation, detail?.uid);
+  const { connected, viewers } = useCustomerUpdates(live, setEdits, setRate, setOrientation, setSite, detail?.uid);
   const sides = React.useMemo(() => detail ? roadSides(detail.shape, data.roads, orientation.northDegrees) : [],
     [detail, orientation.northDegrees]);
   const mainEdge = detail && orientation.mainFrontages[detail.uid];
@@ -979,6 +1004,7 @@ function App() {
     viewer.current?.visit(next);
   }
   function show(row) {
+    setLayout(prev=>prev==='original'?'scene':prev);
     setMinimized(false);
     setPreview(null);
     setEditing(false);
@@ -989,6 +1015,7 @@ function App() {
     viewer.current?.focus(row);
   }
   function reset(view) {
+    setLayout(prev=>prev==='original'?'scene':prev);
     setPreview(null);
     setDetail(null);
     setEditing(false);
@@ -1091,8 +1118,12 @@ function App() {
     if (!busy) setPanel(false);
   }
   return (
-    <main>
-      <header className={project ? 'projectHeader' : ''}>
+    <main className={[(site?'hasSite':''),canCompare?'sourceEnabled':''].join(' ')}>
+      {site && showSite && <LocationView services={mapServices} browserKey={mapsBrowserKey} key={site.lat+','+site.lng} site={site} title={data.title}
+        back={mode === 'Plan' ? 'top view' : '3D'} onClose={() => setShowSite(false)}
+        endpoint={live ? window.location.pathname+'/surroundings' : project && '/api/projects/'+project.id+'/surroundings'}
+        share={live ? window.location.origin + window.location.pathname : project?.link} />}
+      <header inert={editing && layout!=='scene'} className={project ? 'projectHeader' : ''}>
         <div className="identity">
           <a
             className="brandMark"
@@ -1125,11 +1156,21 @@ function App() {
         </div>
         <div className="switch" aria-label="View">
           {['3D', 'Plan'].map((m) => (
-            <button key={m} aria-pressed={mode === m} onClick={() => reset(m)}>
+            <button key={m} aria-pressed={layout!=='original' && mode === m} onClick={() => {
+              if (layout==='original' && (mode===m || (m==='3D' && mode!=='Plan'))) changeLayout('scene');
+              else reset(m);
+            }}>
               <Icon name={m === '3D' ? 'cube' : 'plan'} />
               {m === '3D' ? '3D view' : 'Top view'}
             </button>
           ))}
+          {canCompare && <button title="Original layout" aria-pressed={layout!=='scene'}
+            onClick={()=>changeLayout(layout==='scene'?'original':'scene')}>Original</button>}
+          {site && <button onClick={() => setShowSite(true)} aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+              <path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+            </svg>Location
+          </button>}
         </div>
         <div className="tools">
           {!editable && <button className="check findButton" title="Find my ideal plot" aria-pressed={!!filters}
@@ -1205,7 +1246,10 @@ function App() {
           )}
         </div>
       </header>
-      <section
+      <div className={'layoutWorkspace '+layout}>
+      {canCompare && opened && <Original project={project} reference={data.reference} layout={layout}
+        change={changeLayout} selected={current} demo={sharedDemo} editing={editing}/>}
+      <section inert={layout==='original' || (layout==='split' && editing)}
         className={[
           'map',
           settings.night ? 'night' : '',
@@ -1472,6 +1516,7 @@ function App() {
             : 'Drag to pan · Scroll to zoom'}
         </div>
       </section>
+      </div>
       {results ? <footer className="finderResults">
         <button onClick={() => setPanel('finder')} aria-live="polite">
           {resultRows.length} {missingGroup ? 'missing info' : resultRows.length === 1 ? 'match' : 'matches'}
@@ -1556,6 +1601,8 @@ function App() {
                 reset('Plan'); setPanel(false); setOrientationError('');
                 setNorthDraft(orientation.northDegrees ?? 0);
               }}>{orientation.northDegrees == null ? 'Set north' : 'Adjust north'}</button>}
+              {project && <LocationForm project={project} site={site} request={request}
+                onSave={(next,value) => { setProject(next); setSite(value); }} />}
               {project && <ProjectRateForm project={project} rate={rate} onSave={(next, value) => {
                 setProject(next);
                 setRate(value);
@@ -1618,7 +1665,7 @@ function App() {
                 )}
               </div>
               <div className="exports">
-                <button className="check" onClick={() => download({ ...data, ...orientation, pricePerSqFt: rate }, edits, true)}>
+                <button className="check" onClick={() => download({ ...data, ...orientation, location:site, pricePerSqFt: rate }, edits, true)}>
                   <Icon name="plan" />
                   Download admin draft
                 </button>
@@ -1626,7 +1673,7 @@ function App() {
                   Continue editing on another computer. Includes your edits, source comparison when
                   available and unconfirmed suggestions.
                 </small>
-                <button className="primary" onClick={() => download({ ...data, ...orientation, pricePerSqFt: rate }, edits, false)}>
+                <button className="primary" onClick={() => download({ ...data, ...orientation, location:site, pricePerSqFt: rate }, edits, false)}>
                   <Icon name="eye" />
                   Download customer view
                 </button>
@@ -1729,7 +1776,8 @@ function App() {
         />
       )}
       {editable && editing && current && (
-        <Editor
+        <Editor split={layout==='split'} hidden={layout==='original'}
+          openOriginal={canCompare ? ()=>changeLayout('original') : null}
           current={current}
           project={project}
           edit={edits[detail.uid]}

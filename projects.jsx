@@ -1,3 +1,4 @@
+import { LocationFields, locationValue } from './location.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 
 export async function request(path, payload, mime = 'application/json') {
@@ -63,7 +64,7 @@ export function SignOut() {
   );
 }
 
-export function useCustomerUpdates(live, setEdits, setRate, setOrientation, plotUid) {
+export function useCustomerUpdates(live, setEdits, setRate, setOrientation, setSite, plotUid) {
   const [connected, setConnected] = useState(true);
   const [presence, setPresence] = useState(null);
   const version = useRef(live?.version);
@@ -103,6 +104,7 @@ export function useCustomerUpdates(live, setEdits, setRate, setOrientation, plot
           const next = await response.json();
           if (stopped || active !== controller) return;
           setEdits(next.edits);
+          if ("location" in next) setSite(next.location);
           if (next.orientation) setOrientation(next.orientation);
           if ("pricePerSqFt" in next) setRate(next.pricePerSqFt);
           version.current = next.version;
@@ -158,7 +160,7 @@ export function useCustomerUpdates(live, setEdits, setRate, setOrientation, plot
       window.removeEventListener('focus', refresh);
       window.removeEventListener('online', refresh);
     };
-  }, [live, setEdits, setRate, setOrientation, plotUid]);
+  }, [live, setEdits, setRate, setOrientation, setSite, plotUid]);
   return { connected, viewers: plotUid && presence?.uid === plotUid ? presence.count : null };
 }
 
@@ -266,6 +268,7 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
   const [useAI, setUseAI] = useState(!!aiEnabled);
   const [name, setName] = useState('');
   const [rate, setRate] = useState('');
+  const [siteDraft, setSiteDraft] = useState({});
   const [file, setFile] = useState(null);
   const [sample, setSample] = useState(false);
   const [error, setError] = useState('');
@@ -276,7 +279,9 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
     setBusy(true);
     try {
       if (!name.trim()) throw Error('Enter a project name.');
-      const path = '?' + new URLSearchParams({ name: name.trim(), ...(rate && { pricePerSqFt: rate }) });
+      const site = locationValue(siteDraft);
+      const path = '?' + new URLSearchParams({ name: name.trim(), ...(rate && { pricePerSqFt: rate }),
+        ...(site && {location:JSON.stringify(site)}) });
       let result;
       if (sample) result = await request(path, { sample: true });
       else {
@@ -318,6 +323,7 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
             title="Enter an amount with up to two decimal places" placeholder="e.g. 2500"
             value={rate} onChange={e => setRate(e.target.value)} />
         </label>
+        <LocationFields draft={siteDraft} change={setSiteDraft} request={request} disabled={busy} />
         <label>
           Layout source
           <select
@@ -343,6 +349,8 @@ export function NewProject({ onBack, busy, setBusy, aiEnabled }) {
             />
           </label>
         )}
+        {!sample && <small>The original is saved for this account and excluded from customer links.
+          In the shared demo, only upload public samples.</small>}
         {!sample && file && (
           aiEnabled ? (
             <label>

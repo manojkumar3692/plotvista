@@ -75,6 +75,7 @@ function customerPlan(plan, edits = {}) {
   // Explicitly select public fields. Omit the PDF, size estimates and review evidence.
   const copy = {};
   for (const key of [
+    'location',
     'pricePerSqFt',
     'northDegrees',
     'mainFrontages',
@@ -99,6 +100,8 @@ function customerPlan(plan, edits = {}) {
     const publicDetails = detailOf(row, edits[uid]);
     if (guessed) publicDetails.numberHint = shownNumber;
     const safe = { shape, inset, anchor, uid, number: publicDetails.number, publicDetails };
+    if (typeof row.mainRoad === 'boolean') safe.mainRoad = row.mainRoad;
+    if (Number.isFinite(row.roadWidthFt) && row.roadWidthFt > 0) safe.roadWidthFt = row.roadWidthFt;
     if (publicDetails.size === detailOf(row).size) {
       for (const k of ['unit', 'size', 'method', 'edgeLabels']) if (k in row) safe[k] = row[k];
     }

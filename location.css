@@ -1,0 +1,103 @@
+.siteFields,.siteEdit {display:grid;gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.siteFields small {color:var(--mute,#617168);line-height:1.5}
+.siteFields [role=alert] {color:#93371c}
+.siteEdit {margin:14px 0;padding:14px 0;border-block:1px solid var(--line)}
+.siteEdit h3 {margin:0}
+dialog.siteDialog {position:fixed;inset:0;margin:0;padding:0;border:none;border-radius:0;width:100vw;height:100dvh;max-width:none;max-height:none;background:#eceee6}
+.siteMap {position:absolute;inset:0;isolation:isolate;overflow:hidden}
+.siteMap.miniSite {position:relative;height:235px;border-radius:14px;border:1px solid var(--line)}
+.siteTiles {position:absolute;inset:0;z-index:0;background:#dde3d9}
+.siteTiles .leaflet-control-attribution {font-size:10px;max-width:95vw;white-space:normal}
+.siteLayers,.siteBack,.siteCenter,.siteCard,.tileWarning {position:absolute;z-index:1;background:var(--paper);box-shadow:0 3px 22px #183b3029;border-radius:14px}
+.siteBack,.siteLayers {top:max(18px,env(safe-area-inset-top))}
+.siteBack {left:20px;height:43px;padding:0 16px}
+.siteLayers {display:flex;right:20px;padding:4px}
+.siteLayers button,.edit .siteLayers button {padding:8px 12px;font-size:13px}
+.siteLayers [aria-pressed=true] {background:var(--teal,#165f50);color:white}
+.siteCenter,.edit .siteCenter {bottom:106px;right:10px;width:34px;height:34px;font-size:24px;padding:0;border-radius:8px}
+.miniSite .siteLayers {top:6px;right:6px}
+.miniSite .siteLayers button {padding:4px 8px;font-size:12px}
+.tileWarning {top:68px;left:50%;transform:translateX(-50%);padding:6px 10px;text-align:center;width:max-content;max-width:85%}
+.sitePin i {display:grid;place-items:center;width:36px;height:36px;background:#11634f;border:3px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 4px 10px #123b3166}
+.sitePin b {width:14px;height:14px;border:3px double white;transform:rotate(15deg)}
+.siteTiles .siteName {border:0;border-radius:9px;color:var(--teal,#165f50);font:bold 14px/1.3 system-ui;padding:8px 12px;max-width:min(240px,65vw);overflow:hidden;text-overflow:ellipsis}
+.siteCard {left:22px;bottom:30px;padding:18px;width:min(370px,44vw);border-radius:20px;max-height:65dvh;overflow:auto}
+.siteSummary {display:flex;justify-content:space-between;width:100%;text-align:left;padding:0;white-space:normal}
+.siteSummary strong {font:normal 25px/1.15 Georgia,serif;overflow-wrap:anywhere}
+.siteSummary span {font-size:20px;color:var(--teal,#165f50)}
+.siteAddress {display:block;margin-top:7px;color:#51645b;text-decoration:none;overflow-wrap:anywhere}
+.distanceLine {border-top:1px solid var(--line);margin:14px 0 10px;padding-top:8px;color:var(--teal,#165f50);font-weight:600}
+.distanceLine button {min-height:36px;padding:0 5px}
+.distanceLine small {display:block;font-weight:400}
+.siteActions {display:flex;gap:8px}
+.siteActions a {display:grid;place-items:center;flex:1;min-height:44px;background:var(--teal,#165f50);color:white;text-decoration:none;border-radius:10px;font-size:13px;font-weight:600}
+.siteActions a+a {background:#e1efe7;color:#105448}
+@media(min-width:691px) and (max-width:1250px) {
+ .hasSite header .switch button {padding:7px;font-size:12px}
+ .hasSite .switch svg {display:none}
+ .hasSite header .identity {min-width:0;max-width:calc(50vw - 146px)}
+ .hasSite header h1 {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+}
+@media(max-width:690px) {
+ .hasSite header .switch button {padding:8px 6px;font-size:11px}
+ .hasSite .searchbox {width:min(205px,calc(100vw - 206px))}
+ .hasSite .searchbox input {font-size:12px}
+ .siteBack {left:10px;padding:0 11px;font-size:12px}
+ .siteLayers {right:10px}
+ .siteLayers button {padding:8px 10px}
+ .siteDialog[open] {display:flex;flex-direction:column}
+ .siteDialog .siteMap {position:relative;flex:1;min-height:0}
+ .siteCard {position:relative;width:100%;left:auto;bottom:auto;box-shadow:none;border-radius:0;padding:14px 16px max(14px,env(safe-area-inset-bottom));max-height:45dvh}
+ .siteSummary strong {font-size:22px}
+ .siteAddress {font-size:13px;margin-top:4px}
+ .distanceLine {margin:8px 0;padding-top:4px;font-size:13px}
+ .siteFields input {font-size:16px}
+}
+@media(max-height:500px) {
+ .siteDialog .siteCard {max-height:35dvh}
+ .siteDialog .siteSummary strong {font-size:18px}
+}
+
+.placeTabs,.placeChips,.timeChoices,.commuteSearch {display:flex;gap:5px}
+.placeTabs {margin:12px 0 9px;background:#eff1eb;border-radius:12px;padding:4px;gap:1px}
+.placeTabs button,.placeChips button,.timeChoices button,.commuteSearch button {flex:1;min-height:34px;padding:5px;font-size:12px}
+.placeTabs button[aria-pressed=true],.placeChips button[aria-pressed=true],.timeChoices button[aria-pressed=true],.commuteSearch button {background:var(--teal);color:white}
+.placeChips {flex-wrap:wrap}
+.placeChips button,.timeChoices button {border:1px solid var(--line);background:white}
+.explorer,.trip {display:grid;gap:9px;grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere}
+.explorer a,.tripBack {color:var(--teal);font-weight:600;text-underline-offset:3px}
+.explorer small {font-weight:400;font-size:12px;color:var(--mute)}
+.explorer small:last-child {font-size:10px}
+.placeList {overflow:auto;max-height:26dvh}
+.placeList button {display:grid;width:100%;grid-template-columns:22px 1fr auto;text-align:left;white-space:normal;min-height:46px;border-top:1px solid var(--line);border-radius:0;padding:8px 4px}
+.placeList b {font-size:12px;color:var(--teal)}
+.siteTiles .placeDot {display:grid;place-items:center;font-size:17px;background:white;border:1px solid #ccd7ce;border-radius:50%;box-shadow:0 2px 7px #132f2880}
+.siteTiles .leaflet-tooltip {max-width:240px;overflow:hidden;text-overflow:ellipsis}
+.tripBack {justify-self:start;padding:5px}
+.trip strong {font-size:17px}
+.tripStats {font-size:22px;color:var(--teal);font-weight:650}
+.tripStats small {display:block}
+.trip a {text-align:center;background:var(--teal);color:white;padding:10px;border-radius:10px;text-decoration:none}
+.commuteSearch {padding:0;background:transparent;box-shadow:none;border:0}
+.commuteSearch input {flex:4;min-width:0;width:100%;border:1px solid var(--line);border-radius:9px;padding:9px;font-size:16px}
+@media(prefers-reduced-motion:no-preference) {
+ .tripLine {animation:drawTrip 1.1s ease-out}
+ @keyframes drawTrip {from {stroke-dasharray:1 3500} to {stroke-dasharray:3500 3500}}
+}
+@media(max-width:690px) {
+ .siteCard:has(.explorer) {max-height:49dvh;padding-top:9px}
+ .siteCard:has(.explorer) .siteSummary strong {font-size:18px}
+ .placeTabs {margin:6px 0}
+ .placeList {max-height:19dvh}
+ .placeChips {flex-wrap:nowrap;overflow-x:auto}
+ .placeChips button {padding-inline:10px}
+ .placeTabs button {font-size:11px;padding:3px}
+}
+.mapWait {display:grid;place-content:center;gap:16px;text-align:center;height:100%}
+.mapFallback {margin-top:8px;padding:4px 0;color:var(--mute);font-size:12px;text-decoration:underline}
+.googleSitePin {display:grid;justify-items:center;gap:5px;padding-bottom:4px}
+.googleSitePin strong {font:600 14px/1.3 system-ui;background:white;color:#115f51;padding:8px 12px;border-radius:10px;box-shadow:0 3px 10px #19392f33;max-width:min(240px,60vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.googleSitePin i {height:34px;width:34px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#115f51;border:3px solid white;box-shadow:0 3px 10px #19392f52;display:grid;place-items:center}
+.googleSitePin i:after {content:"";width:12px;height:12px;border:3px double white}
+.googlePlaceDot {display:grid;place-items:center;width:34px;height:34px;border-radius:50%;font-size:18px;background:white;box-shadow:0 2px 8px #19392f50}
+.siteTiles:has(.gm-style) ~ .siteCenter {bottom:128px;right:13px}
