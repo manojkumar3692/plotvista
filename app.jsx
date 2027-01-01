@@ -11,6 +11,7 @@ import {
   watchAccount,
 } from './projects.jsx';
 import { roadSides, facingText } from './frontage.js';
+import { PlotFinder, inventoryFor, filterPlots, areaText } from './plotFinder.jsx';
 import { start } from './scene.js';
 import { overlapMap, validate } from './validation.js';
 import { homes, soldHome } from './houses.js';
@@ -471,36 +472,11 @@ function InterestDialog({ current, onClose }) {
   );
 }
 
-// Use the published size, which includes the admin's latest size override.
-function areaInSquareFeet(size, shape) {
-  const text = size.trim().toLowerCase().replace(/^(\d{1,3}(?:,\d{2,3})*,\d{3})(?=[.\s]|sq|ft|m)/, value => value.replaceAll(',', ''));
-  const amount = '(\\d+(?:\\.\\d+)?)';
-  const area = text.match(new RegExp('^' + amount + '\\s*(sq\\.?\\s*ft\\.?|ft²|square feet|sq\\.?\\s*m\\.?|m²|square met(?:er|re)s)$'));
-  if (area) return Number(area[1]) / (/m/.test(area[2]) ? 0.3048 ** 2 : 1);
-
-  // Two side lengths determine the area only when the plot is rectangular.
-  const pair = text.match(new RegExp('^' + amount + "\\s*(ft|m|')?\\s*[×x]\\s*" + amount + "\\s*(ft|m|')?$"));
-  if (!pair || !(pair[2] || pair[4]) || shape?.length !== 1) return null;
-  const ring = shape[0];
-  const corners = ring.filter(([x,y], i) => {
-    const [a,b] = ring[(i + ring.length - 1) % ring.length];
-    return x !== a || y !== b;
-  });
-  if (corners.length !== 4) return null;
-  const rectangular = corners.every(([x,y], i) => {
-    const [a,b] = corners[(i+3)%4], [c,d] = corners[(i+1)%4];
-    return Math.abs((a-x)*(c-x)+(b-y)*(d-y)) <= 0.01*Math.hypot(a-x,b-y)*Math.hypot(c-x,d-y);
-  });
-  if (!rectangular) return null;
-  const feet = (length, unit) => Number(length) / (unit === 'm' ? 0.3048 : 1);
-  return feet(pair[1], pair[2] || pair[4]) * feet(pair[3], pair[4] || pair[2]);
-}
-
-function Details({ current, lookup, rate, facing }) {
+function Details({ current, lookup, rate, facing, facts, unit }) {
   const { row, shownSize, shownNumber, estimated, guessed, details, status, price } =
     current;
-  const area = !editable && rate ? areaInSquareFeet(current.size, row.shape) : null;
-  const total = area > 0 ? area * Number(rate) : null;
+  const {area, total, approximate} = facts || {};
+  const normalized = area ? areaText(area, unit) : '';
   const sourceSize = !!live || shownSize === detailOf(row).size;
   return (
     <>
@@ -514,7 +490,8 @@ function Details({ current, lookup, rate, facing }) {
             : 'Suggested plot number · Awaiting confirmation'}
         </div>
       )}
-      {shownSize ? <div className="sizes">{shownSize}</div> : <p>Size pending</p>}
+      {shownSize ? <div className="sizes">{shownSize}</div> : !area && <p>Size pending</p>}
+      {normalized && normalized !== shownSize && <small>{approximate ? 'Approx. ' : ''}{normalized}</small>}
       {editable && estimated && (
         <small className="inferred">Suggested size · Check before saving</small>
       )}
@@ -571,7 +548,7 @@ function Details({ current, lookup, rate, facing }) {
           )}
           {rate && <div>Price per sq ft<b>₹{Number(rate).toLocaleString('en-IN')}</b></div>}
           {!editable && rate && <div>Total plot price<b>{total !== null && Number.isFinite(total)
-            ? '₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''}</b></div>}
+            ? (approximate ? '≈ ₹' : '₹') + total.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''}</b></div>}
           {price && (
             <div>
               Price<b>{price}</b>
@@ -905,6 +882,27 @@ function App() {
     viewer = useRef(null),
     dialog = useRef(null);
   const records = React.useMemo(() => recordsFor(data, edits), [data, edits]);
+  const [filters, setFilters] = useState(null);
+  const [areaUnit, setAreaUnit] = useState('sq ft');
+  const [browseUnknown, setBrowseUnknown] = useState(false);
+  const inventory = React.useMemo(() => editable ? [] : inventoryFor(data, records, rate, orientation),
+    [records, rate, orientation]);
+  const results = React.useMemo(() => filters && filterPlots(inventory, filters), [inventory, filters]);
+  const missingGroup = browseUnknown && !!results?.unknown.length;
+  const resultRows = results && (missingGroup ? results.unknown : results.matches);
+  const highlights = React.useMemo(() => resultRows && new Set(resultRows.map(row => row.uid)), [resultRows]);
+  function applyFilters(next, unit) {
+    setFilters(next);
+    setAreaUnit(unit);
+    setBrowseUnknown(false);
+    setPanel(false);
+    if (next) reset(mode === 'Plan' ? 'Plan' : '3D');
+  }
+  function stepMatch(delta) {
+    const index = resultRows.indexOf(detail);
+    const start = index < 0 && delta < 0 ? 0 : index;
+    show(resultRows[(start + delta + resultRows.length) % resultRows.length]);
+  }
   const overlaps = React.useMemo(() => editable && overlapMap(data.plots), [data]);
   const report = React.useMemo(
     () => editable ? validate(data, records, overlaps) : null,
@@ -1020,8 +1018,8 @@ function App() {
     viewer.current?.settings(settings);
   }, [settings]);
   useEffect(() => {
-    viewer.current?.update(records, editable, report?.issues);
-  }, [records, report]);
+    viewer.current?.update(records, editable, report?.issues, highlights);
+  }, [records, report, highlights]);
   useEffect(() => {
     if (!initialProject) return;
     const url = new URL(location.href);
@@ -1080,6 +1078,7 @@ function App() {
     setEditing(false);
   }
   const panelNames = {
+    finder: 'Find my ideal plot',
     admin: 'Admin',
     enquiries: 'Customer enquiries',
     projects: 'Projects',
@@ -1133,6 +1132,8 @@ function App() {
           ))}
         </div>
         <div className="tools">
+          {!editable && <button className="check findButton" title="Find my ideal plot" aria-pressed={!!filters}
+            onClick={() => setPanel('finder')}>Filters</button>}
           {project && editable && (
             <button className="check inboxShortcut" title="Customer enquiries" aria-label="Customer enquiries"
               onClick={() => setPanel('enquiries')}>
@@ -1346,7 +1347,7 @@ function App() {
                 />
                 </span>
               </div>
-              <Details current={current} lookup={lookup} rate={rate}
+              <Details facts={inventory.find(p => p.row === detail)} unit={areaUnit} current={current} lookup={lookup} rate={rate}
                 facing={facingText(sides, mainEdge, current.facing)} />
               {editable && project && sides.length > 1 && <label>Main road frontage
                 <select disabled={orientationBusy} value={sides.find(s => s.edges.includes(mainEdge))?.edges[0] ?? ''}
@@ -1471,7 +1472,18 @@ function App() {
             : 'Drag to pan · Scroll to zoom'}
         </div>
       </section>
-      <footer>
+      {results ? <footer className="finderResults">
+        <button onClick={() => setPanel('finder')} aria-live="polite">
+          {resultRows.length} {missingGroup ? 'missing info' : resultRows.length === 1 ? 'match' : 'matches'}
+        </button>
+        <button aria-label="Previous result" disabled={!resultRows.length} onClick={() => stepMatch(-1)}>←</button>
+        <button aria-label="Next result" disabled={!resultRows.length} onClick={() => stepMatch(1)}>→</button>
+        {!!results.unknown.length && <button onClick={() => {
+          setBrowseUnknown(!missingGroup);
+          reset(mode === 'Plan' ? 'Plan' : '3D');
+        }}>{missingGroup ? 'Matches' : 'Missing info'} ({missingGroup ? results.matches.length : results.unknown.length})</button>}
+        <button onClick={() => applyFilters(null,areaUnit)}>Clear</button>
+      </footer> : <footer>
         <span>
           <b />
           {caution ||
@@ -1488,7 +1500,7 @@ function App() {
               : 'Select any of the ' + records.length + ' plots for details')}
         </span>
         <span>Illustrative 3D view{data.scale ? ' · Source scale 1:' + data.scale : ''}</span>
-      </footer>
+      </footer>}
       <dialog
         ref={dialog}
         onCancel={(e) => {
@@ -1513,7 +1525,9 @@ function App() {
               onClick={closePanel}
             />
           </div>
-          {panel === 'enquiries' && project && editable ? (
+          {panel === 'finder' && !editable ? (
+            <PlotFinder inventory={inventory} initial={filters} unit={areaUnit} onApply={applyFilters} />
+          ) : panel === 'enquiries' && project && editable ? (
             <Enquiries sharedDemo={sharedDemo} openPlot={item => {
               const row = item.project_id === project.id && data.plots.find(p => p.uid === item.plot_uid);
               if (row) show(row);
