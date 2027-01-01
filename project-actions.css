@@ -1,0 +1,47 @@
+.upgradeNotice {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #edf5ef;
+  color: #173e35;
+  line-height: 1.6;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.upgradeNotice a { color: #115f51; text-decoration: underline; }
+.deleteConfirm { padding: 12px; font-size: 14px; overflow-wrap: anywhere; }
+.deleteConfirm input { display: block; max-width: 100%; margin: 6px 0; }
+.deleteConfirm button, .deleteProject { padding: 10px 12px; font-size: 14px; }
+.deleteProject { color: #9c3028; background: transparent; border: none; cursor: pointer; }
+.card > a { display: block; }
+.card > .deleteProject { margin: 0 12px 10px; }
+
+.enquiryRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 0;
+  border-bottom: 1px solid #d8dfd9;
+}
+.enquiryRow > div { display: grid; gap: 4px; overflow-wrap: anywhere; }
+.enquiryRow time { font-size: 12px; color: #52695f; }
+.enquiryRow a { color: #115f51; }
+.enquiryRow button { flex-shrink: 0; }
+.workspaceInbox { width: min(490px, 94vw); padding: 22px; max-height: 85dvh; overflow: auto; }
+.workspaceInbox h2 { margin: 0; font-size: 22px; }
+.inboxTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.inboxTools button, .inbox .enquiryRow button {
+  padding: 9px 12px; border-radius: 10px; background: #eaf4ef; color: #115f51;
+  font-weight: 600; border: 0; cursor: pointer;
+}
+.inbox { margin-top: 14px; }
+.inbox input { width: 100%; padding: 11px; border-radius: 10px; border: 1px solid #c8d9d1; margin: 10px 0; }
+.inbox .enquiryRow span { font-size: 14px; }
+.inbox .enquiryRow button { max-width: 42%; overflow-wrap: anywhere; }
+.titleRow { flex-wrap: wrap; gap: 10px; }
+.titleRow .inboxShortcut { margin-left: auto; }
+.projectHeader .tools .inboxShortcut { color: #115f51; background: #eaf4ef; }
+@media (max-width: 1150px) {
+  .projectHeader .tools .inboxShortcut span { display: none; }
+}

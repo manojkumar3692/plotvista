@@ -12,9 +12,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import enquiries
 from accounts import Accounts
 from ai_config import api_key
-from projects import Problem, Projects, checked_title, encode
+from projects import Problem, Projects, checked_rate, checked_title, encode
 
 ROOT = Path(__file__).resolve().parent
 ADDRESS = "127.0.0.1"
@@ -102,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Robots-Tag", "noindex, nofollow")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; connect-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
         )
         self.send_header("Cache-Control", "no-store")
         for name, value in (headers or {}).items():
@@ -123,6 +124,33 @@ class Handler(BaseHTTPRequestHandler):
             headers=headers,
         )
 
+    def body(self, limit, message="Invalid request size."):
+        length = self.headers.get("Content-Length", "")
+        if not length.isdecimal() or len(length) > 8 or not 0 < int(length) <= limit:
+            raise Problem(413, message)
+        data = self.rfile.read(int(length))
+        if len(data) != int(length):
+            raise Problem(400, "Incomplete request.")
+        return data
+
+    def payload(self):
+        if self.headers.get_content_type() != "application/json":
+            raise Problem(415, "Expected a JSON request.")
+        try:
+            return json.loads(self.body(16384))
+        except (ValueError, RecursionError) as err:
+            raise Problem(400, "Invalid request.") from err
+
+    def submit_interest(self):
+        match = re.fullmatch(r"/p/([A-Za-z0-9_-]{32})/interests", self.path)
+        if not match or self.headers.get("Origin") != self.server.origin:
+            return self.reply(403, {})
+        try:
+            enquiries.register(self.server.projects, match[1], self.payload())
+        except Problem as err:
+            return self.reply(err.status, {"error": str(err)})
+        self.reply(200, {"received": True})
+
     def do_GET(self):
         try:
             self.get()
@@ -130,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(err.status, {"error": str(err)})
 
     def do_POST(self):
-        self.reply(403, {"error": "Read-only viewer."})
+        self.submit_interest()
 
 
 class Customer(Handler):
@@ -158,6 +186,7 @@ class Customer(Handler):
             self.headers.get("Cookie", ""),
         )
         if since is None:
+            data["live"]["interestEnabled"] = True
             data["live"]["tabId"] = secrets.token_hex(16)
             if not cookie:
                 secure = "; Secure" if self.server.origin.startswith("https:") else ""
@@ -221,7 +250,7 @@ class Admin(Handler):
                 return self.reply(302, location="/login?next=" + path)
             raise Problem(401, "Log in to access your projects.")
         if path == "/api/projects":
-            return self.reply(200, {"projects": store.listing(owner=user)})
+            return self.reply(200, {"projects": store.listing(owner=user), "limit": store.project_limit(user)})
         preview = re.fullmatch(r"/api/projects/([a-f0-9]{32})/preview", path)
         if preview:
             plan, _, _, _ = store.admin(preview[1], owner=user)
@@ -243,27 +272,11 @@ class Admin(Handler):
                 "editable": True,
                 "aiEnabled": bool(api_key()),
                 "project": self.meta(pid, version, token),
+                "sharedDemo": user == "demo",
                 "plan": plan,
                 "edits": edits,
             }
         )
-
-    def body(self, limit, message="Invalid request size."):
-        length = self.headers.get("Content-Length", "")
-        if not length.isdecimal() or len(length) > 8 or not 0 < int(length) <= limit:
-            raise Problem(413, message)
-        data = self.rfile.read(int(length))
-        if len(data) != int(length):
-            raise Problem(400, "Incomplete request.")
-        return data
-
-    def payload(self):
-        if self.headers.get_content_type() != "application/json":
-            raise Problem(415, "Expected a JSON request.")
-        try:
-            return json.loads(self.body(16384))
-        except (ValueError, RecursionError) as err:
-            raise Problem(400, "Invalid request.") from err
 
     def convert(self):
         mime = self.headers.get_content_type()
@@ -321,20 +334,44 @@ class Admin(Handler):
         user = self.current()
         if not user:
             raise Problem(401, "Log in to manage your projects.")
+        inbox = re.fullmatch(r"/api/projects/([a-f0-9]{32})/(enquiries|delete)", self.path)
+        if inbox or self.path == "/api/projects/enquiries":
+            payload = self.payload()
+            if user == "demo":
+                code = os.environ.get("PLOT_ENQUIRIES_CODE", "").strip()
+                saved = ROOT / "data" / "enquiries_code"
+                if not code and saved.is_file():
+                    code = saved.read_text().strip()
+                supplied = payload.get("code") if isinstance(payload, dict) else None
+                if not code or not isinstance(supplied, str) or not secrets.compare_digest(
+                    code.encode(), supplied.encode()
+                ):
+                    raise Problem(403, "Check the private enquiries code for this server.")
+            if inbox and inbox[2] == "delete":
+                store.change(inbox[1], "delete", payload, owner=user)
+                return self.reply(200, {"deleted": True})
+            return self.reply(200, {"enquiries": enquiries.listing(store, inbox[1] if inbox else "", user)})
+        if self.path == "/convert" or urlsplit(self.path).path == "/api/projects":
+            with store.connect() as db:
+                store.require_space(db, user)
         if self.path == "/convert":
             return self.reply(200, self.convert())
         target = urlsplit(self.path)
         if target.path == "/api/projects":
-            name = checked_title(parse_qs(target.query).get("name", [""])[0])
+            params = parse_qs(target.query)
+            name = checked_title(params.get("name", [""])[0])
+            rate = checked_rate(params.get("pricePerSqFt", [""])[0])
             if self.headers.get_content_type() == "application/json":
                 if self.payload() != {"sample": True}:
                     raise Problem(400, "Choose a plan.")
                 plan = self.server.example
             else:
                 plan = self.convert()
+            if rate:
+                plan = {**plan, "pricePerSqFt": rate}
             return self.reply(201, {"id": store.create(name, plan, owner=user)})
         match = re.fullmatch(
-            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish)|plots/([a-f0-9]{16}))",
+            r"/api/projects/([a-f0-9]{32})/(?:(publish|unpublish|rate|north|frontage)|plots/([a-f0-9]{16}))",
             self.path,
         )
         if not match:
@@ -345,6 +382,11 @@ class Admin(Handler):
 
 
 class HostedAdmin(Admin):
+    def do_POST(self):
+        if self.path.startswith("/p/") and self.valid_host():
+            return self.submit_interest()
+        return super().do_POST()
+
     def get(self):
         if self.path == "/healthz":
             return self.reply(200, {"ok": True})

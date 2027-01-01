@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
+  Enquiries,
+  openEnquiryPlot,
   Projects,
   NewProject,
   Publish,
@@ -8,6 +10,7 @@ import {
   useCustomerUpdates,
   watchAccount,
 } from './projects.jsx';
+import { roadSides, facingText } from './frontage.js';
 import { start } from './scene.js';
 import { overlapMap, validate } from './validation.js';
 import { homes, soldHome } from './houses.js';
@@ -28,6 +31,7 @@ const {
   aiEnabled,
   plan: data,
   project: initialProject,
+  sharedDemo,
   live,
   edits: initialEdits,
 } = JSON.parse(document.getElementById('layout').textContent);
@@ -467,9 +471,36 @@ function InterestDialog({ current, onClose }) {
   );
 }
 
-function Details({ current, lookup }) {
-  const { row, shownSize, shownNumber, estimated, guessed, details, status, price, facing } =
+// Use the published size, which includes the admin's latest size override.
+function areaInSquareFeet(size, shape) {
+  const text = size.trim().toLowerCase().replace(/^(\d{1,3}(?:,\d{2,3})*,\d{3})(?=[.\s]|sq|ft|m)/, value => value.replaceAll(',', ''));
+  const amount = '(\\d+(?:\\.\\d+)?)';
+  const area = text.match(new RegExp('^' + amount + '\\s*(sq\\.?\\s*ft\\.?|ft²|square feet|sq\\.?\\s*m\\.?|m²|square met(?:er|re)s)$'));
+  if (area) return Number(area[1]) / (/m/.test(area[2]) ? 0.3048 ** 2 : 1);
+
+  // Two side lengths determine the area only when the plot is rectangular.
+  const pair = text.match(new RegExp('^' + amount + "\\s*(ft|m|')?\\s*[×x]\\s*" + amount + "\\s*(ft|m|')?$"));
+  if (!pair || !(pair[2] || pair[4]) || shape?.length !== 1) return null;
+  const ring = shape[0];
+  const corners = ring.filter(([x,y], i) => {
+    const [a,b] = ring[(i + ring.length - 1) % ring.length];
+    return x !== a || y !== b;
+  });
+  if (corners.length !== 4) return null;
+  const rectangular = corners.every(([x,y], i) => {
+    const [a,b] = corners[(i+3)%4], [c,d] = corners[(i+1)%4];
+    return Math.abs((a-x)*(c-x)+(b-y)*(d-y)) <= 0.01*Math.hypot(a-x,b-y)*Math.hypot(c-x,d-y);
+  });
+  if (!rectangular) return null;
+  const feet = (length, unit) => Number(length) / (unit === 'm' ? 0.3048 : 1);
+  return feet(pair[1], pair[2] || pair[4]) * feet(pair[3], pair[4] || pair[2]);
+}
+
+function Details({ current, lookup, rate, facing }) {
+  const { row, shownSize, shownNumber, estimated, guessed, details, status, price } =
     current;
+  const area = !editable && rate ? areaInSquareFeet(current.size, row.shape) : null;
+  const total = area > 0 ? area * Number(rate) : null;
   const sourceSize = !!live || shownSize === detailOf(row).size;
   return (
     <>
@@ -525,7 +556,7 @@ function Details({ current, lookup }) {
         </p>
       )}
       {editable && !shownSize && row.review && <small>{row.review}</small>}
-      {(price || status || facing) && (
+      {(rate || price || status || facing) && (
         <div className="proof">
           {status && (
             <div>
@@ -538,6 +569,9 @@ function Details({ current, lookup }) {
               Facing<b>{facing}</b>
             </div>
           )}
+          {rate && <div>Price per sq ft<b>₹{Number(rate).toLocaleString('en-IN')}</b></div>}
+          {!editable && rate && <div>Total plot price<b>{total !== null && Number.isFinite(total)
+            ? '₹' + total.toLocaleString('en-IN', { maximumFractionDigits: 2 }) : ''}</b></div>}
           {price && (
             <div>
               Price<b>{price}</b>
@@ -787,8 +821,37 @@ function Issues({ report, records, show }) {
   );
 }
 
+function ProjectRateForm({ project, rate, onSave }) {
+  const [value, setValue] = useState(rate);
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  async function save(event) {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    try {
+      const next = await request('/' + project.id + '/rate', { version: project.version, value });
+      onSave(next, value);
+      setMessage('Rate saved.');
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <form className="edit" onSubmit={save}>
+    <label>Price per sq ft (₹)
+      <input inputMode="decimal" maxLength={13} pattern="[0-9]{1,10}([.][0-9]{1,2})?"
+        value={value} disabled={saving} onChange={e => {setValue(e.target.value); setMessage('');}} />
+    </label>
+    <button className="check" disabled={saving || value === rate}>Save rate</button>
+    {message && <small role="status">{message}</small>}
+  </form>;
+}
+
 function App() {
   const [preview, setPreview] = useState(null);
+  const [minimized, setMinimized] = useState(false);
   const [settings, setSettings] = useState(() => ({
     night: false,
     rain: false,
@@ -797,6 +860,32 @@ function App() {
   const toggle = (key) => setSettings((s) => ({ ...s, [key]: !s[key] }));
   const [comparing, setComparing] = useState(false);
   const [interested, setInterested] = useState(false);
+  const [rate, setRate] = useState(data.pricePerSqFt ?? '');
+  const [orientation, setOrientation] = useState(() => ({
+    northDegrees: data.northDegrees ?? null, mainFrontages: data.mainFrontages || {}
+  }));
+  const [northDraft, setNorthDraft] = useState(null);
+  const [orientationError, setOrientationError] = useState('');
+  const [orientationBusy, setOrientationBusy] = useState(false);
+  async function saveOrientation(action, value, plot) {
+    setOrientationBusy(true);
+    setOrientationError('');
+    try {
+      const updated = await request('/' + project.id + '/' + action, { version: project.version, value, plot });
+      setProject(updated);
+      if (action === 'north') {
+        setOrientation(previous => ({ ...previous, northDegrees: value }));
+        setNorthDraft(null);
+      } else {
+        setOrientation(previous => {
+          const choices = { ...previous.mainFrontages };
+          if (value === null) delete choices[plot]; else choices[plot] = value;
+          return { ...previous, mainFrontages: choices };
+        });
+      }
+    } catch (err) { setOrientationError(err.message); }
+    finally { setOrientationBusy(false); }
+  }
   const [project, setProject] = useState(initialProject);
   const [edits, setEdits] = useState(() => initialEdits ?? loadEdits(data));
   const [mode, setMode] = useState('3D'),
@@ -849,7 +938,13 @@ function App() {
     groups[0][0] ||
     records[0];
   const current = detail && records.find((r) => r.row === detail);
-  const { connected, viewers } = useCustomerUpdates(live, setEdits, detail?.uid);
+  const { connected, viewers } = useCustomerUpdates(live, setEdits, setRate, setOrientation, detail?.uid);
+  const sides = React.useMemo(() => detail ? roadSides(detail.shape, data.roads, orientation.northDegrees) : [],
+    [detail, orientation.northDegrees]);
+  const mainEdge = detail && orientation.mainFrontages[detail.uid];
+  useEffect(() => {
+    viewer.current?.north(northDraft ?? orientation.northDegrees);
+  }, [northDraft, orientation.northDegrees, gpu]);
   const closeView = !['3D', 'Plan'].includes(mode);
   const walking = mode === 'Walk';
   const sold = !editable && current?.status === 'Sold';
@@ -868,14 +963,11 @@ function App() {
     availability[status],
     status + ' · ' + records.filter((p) => p.status === status).length,
   ]);
-  const legend = [
-    ...(editable
-      ? names.slice(0, groups[3].length ? 4 : 3).map((name, i) => [colors[i], name])
-      : counts.filter((_, k) => records.some((p) => p.status === statuses[k]))),
+  const legend = editable ? [
+    ...names.slice(0, groups[3].length ? 4 : 3).map((name, i) => [colors[i], name]),
     ...(data.other.length ? [['#c19874', 'Other uses']] : []),
     ...(data.parks.length ? [['#92b769', 'Park']] : []),
-    ...(!editable ? [['#ed783f', 'Selected']] : []),
-  ];
+  ] : [];
   function chooseHouse(kind) {
     setPreview(kind);
     viewer.current?.preview(kind);
@@ -889,6 +981,7 @@ function App() {
     viewer.current?.visit(next);
   }
   function show(row) {
+    setMinimized(false);
     setPreview(null);
     setEditing(false);
     setPanel(false);
@@ -912,8 +1005,10 @@ function App() {
           setDetail(null);
           setPreview(null);
         }
+        if (next !== 'Plan') setNorthDraft(null);
         setMode(next);
       });
+      viewer.current.north(orientation.northDegrees);
       setGpu(true);
       return () => viewer.current.dispose();
     } catch (err) {
@@ -927,6 +1022,23 @@ function App() {
   useEffect(() => {
     viewer.current?.update(records, editable, report?.issues);
   }, [records, report]);
+  useEffect(() => {
+    if (!initialProject) return;
+    const url = new URL(location.href);
+    const uid = url.searchParams.get('plot');
+    const row = uid && data.plots.find(plot => plot.uid === uid);
+    if (!row) return;
+    url.searchParams.delete('plot');
+    history.replaceState(null, '', url);
+    const ready = new ResizeObserver(() => {
+      if (host.current?.clientWidth && viewer.current) {
+        ready.disconnect();
+        show(row);
+      }
+    });
+    ready.observe(host.current);
+    return () => ready.disconnect();
+  }, []);
   useEffect(() => {
     if (panel) dialog.current?.showModal();
     else dialog.current?.close();
@@ -969,6 +1081,7 @@ function App() {
   }
   const panelNames = {
     admin: 'Admin',
+    enquiries: 'Customer enquiries',
     projects: 'Projects',
     create: 'New project',
     publish: 'Publishing',
@@ -1020,6 +1133,12 @@ function App() {
           ))}
         </div>
         <div className="tools">
+          {project && editable && (
+            <button className="check inboxShortcut" title="Customer enquiries" aria-label="Customer enquiries"
+              onClick={() => setPanel('enquiries')}>
+              <Icon name="phone" /><span>Enquiries</span>
+            </button>
+          )}
           {project && (
             <button
               className="check projectsButton"
@@ -1164,6 +1283,16 @@ function App() {
             />
           </div>
         </div>
+        {northDraft !== null && <div className="northSetup surface">
+          <label>Rotate the arrow to match north on your layout
+            <input aria-label="North angle" type="range" min="0" max="359" step="1" disabled={orientationBusy}
+              value={northDraft} onChange={e => setNorthDraft(Number(e.target.value))} />
+          </label>
+          <span>{northDraft}°</span>
+          <button disabled={orientationBusy} onClick={() => saveOrientation('north', northDraft)}>Save north</button>
+          <button disabled={orientationBusy} onClick={() => setNorthDraft(null)}>Cancel</button>
+          {orientationError && <small role="alert">{orientationError}</small>}
+        </div>}
         {walking && <WalkPad move={(key, on) => viewer.current?.walk(key, on)} />}
         <div className="searchbox">
           <form className="surface" onSubmit={find}>
@@ -1188,13 +1317,23 @@ function App() {
           )}
           {current ? (
             <article
-              className={'surface selection' + (sold ? ' soldSelection' : '')}
+              className={'surface selection' + (sold ? ' soldSelection' : '') + (minimized ? ' minimized' : '')}
               aria-live="polite"
             >
+              {minimized && <div className="plotBar">
+                <button aria-expanded="false" onClick={() => setMinimized(false)}>
+                  {current.label ? 'Plot ' + current.label : current.ref} · Details
+                </button>
+                <button onClick={() => reset(mode)}>Full layout</button>
+              </div>}
               <div className="between">
                 <div className="eyebrow">
                   {editable ? heading[current.category] : 'Plot details'} · {current.ref}
                 </div>
+                <span className="mobileMinimize">
+                  <Action name="minus" title="Minimize plot details" onClick={() => setMinimized(true)} />
+                </span>
+                <span className="desktopClose">
                 <Action
                   name="close"
                   title="Close details"
@@ -1205,8 +1344,18 @@ function App() {
                     viewer.current?.clear();
                   }}
                 />
+                </span>
               </div>
-              <Details current={current} lookup={lookup} />
+              <Details current={current} lookup={lookup} rate={rate}
+                facing={facingText(sides, mainEdge, current.facing)} />
+              {editable && project && sides.length > 1 && <label>Main road frontage
+                <select disabled={orientationBusy} value={sides.find(s => s.edges.includes(mainEdge))?.edges[0] ?? ''}
+                  onChange={e => saveOrientation('frontage', e.target.value === '' ? null : Number(e.target.value), detail.uid)}>
+                  <option value="">No main road selected</option>
+                  {sides.map(side => <option key={side.direction} value={side.edges[0]}>{side.direction}</option>)}
+                </select>
+                {orientationError && <small role="alert">{orientationError}</small>}
+              </label>}
               {editable && report.issues.has(current.row.uid) && (
                 <button className="issueNote" onClick={() => setPanel('issues')}>
                   <span>{report.issues.get(current.row.uid).join(' · ')}</span>
@@ -1304,14 +1453,14 @@ function App() {
             )}
           </div>
         </div>
-        <div className={'legend surface' + (editable ? '' : ' customerLegend')}>
+        {editable && <div className="legend surface">
           {legend.map(([color, label]) => (
             <span key={color}>
               <i style={{ background: color }} />
               {label}
             </span>
           ))}
-        </div>
+        </div>}
         <div className="hints">
           {walking
             ? 'Drag to look · Hold arrows or use W A S D to walk · Esc to exit'
@@ -1364,10 +1513,16 @@ function App() {
               onClick={closePanel}
             />
           </div>
-          {panel === 'issues' && editable ? (
+          {panel === 'enquiries' && project && editable ? (
+            <Enquiries sharedDemo={sharedDemo} openPlot={item => {
+              const row = item.project_id === project.id && data.plots.find(p => p.uid === item.plot_uid);
+              if (row) show(row);
+              else openEnquiryPlot(item);
+            }} />
+          ) : panel === 'issues' && editable ? (
             <Issues report={report} records={records} show={show} />
           ) : panel === 'projects' && project ? (
-            <Projects project={project} onCreate={() => setPanel('create')} />
+            <Projects project={project} demo={sharedDemo} onCreate={() => setPanel('create')} />
           ) : panel === 'create' && project ? (
             <NewProject aiEnabled={aiEnabled} onBack={() => setPanel('projects')} busy={busy} setBusy={setBusy} />
           ) : panel === 'publish' && project ? (
@@ -1382,6 +1537,15 @@ function App() {
           ) : panel === 'admin' && editable ? (
             <div className="admin">
               <h2>Manage layout</h2>
+
+              {project && <button className="check" disabled={!gpu} onClick={() => {
+                reset('Plan'); setPanel(false); setOrientationError('');
+                setNorthDraft(orientation.northDegrees ?? 0);
+              }}>{orientation.northDegrees == null ? 'Set north' : 'Adjust north'}</button>}
+              {project && <ProjectRateForm project={project} rate={rate} onSave={(next, value) => {
+                setProject(next);
+                setRate(value);
+              }} />}
               {project && (
                 <div className="projectActions">
                   <button className="check" onClick={() => setPanel('projects')}>
@@ -1440,7 +1604,7 @@ function App() {
                 )}
               </div>
               <div className="exports">
-                <button className="check" onClick={() => download(data, edits, true)}>
+                <button className="check" onClick={() => download({ ...data, ...orientation, pricePerSqFt: rate }, edits, true)}>
                   <Icon name="plan" />
                   Download admin draft
                 </button>
@@ -1448,7 +1612,7 @@ function App() {
                   Continue editing on another computer. Includes your edits, source comparison when
                   available and unconfirmed suggestions.
                 </small>
-                <button className="primary" onClick={() => download(data, edits, false)}>
+                <button className="primary" onClick={() => download({ ...data, ...orientation, pricePerSqFt: rate }, edits, false)}>
                   <Icon name="eye" />
                   Download customer view
                 </button>

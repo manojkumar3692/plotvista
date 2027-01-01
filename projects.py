@@ -17,6 +17,9 @@ LIMITS = {
     "details": 400,
 }
 PUBLIC_PLAN = [
+    "pricePerSqFt",
+    "northDegrees",
+    "mainFrontages",
     "title",
     "scale",
     "total",
@@ -42,6 +45,12 @@ class Problem(Exception):
 
 def encode(data):
     return json.dumps(data, allow_nan=False, separators=(",", ":"))
+
+
+def checked_rate(value):
+    if not isinstance(value, str) or (value and not re.fullmatch(r"[0-9]{1,10}(?:\.[0-9]{1,2})?", value)):
+        raise Problem(400, "Enter a valid price per sq ft.")
+    return value
 
 
 def checked_title(value):
@@ -136,6 +145,13 @@ class Projects:
             db.execute(
                 "CREATE INDEX IF NOT EXISTS by_owner ON projects(owner,updated DESC)"
             )
+            from enquiries import initialize as initialize_enquiries
+            initialize_enquiries(db)
+            if database_url:
+                db.execute("ALTER TABLE projects ADD COLUMN IF NOT EXISTS deleted_at BIGINT")
+            elif "deleted_at" not in {r[1] for r in db.execute("PRAGMA table_info(projects)")}:
+                db.execute("ALTER TABLE projects ADD COLUMN deleted_at INTEGER")
+            # Include deleted samples here so a restart cannot recreate them.
             existing = {
                 r["doc_id"]
                 for r in db.execute(
@@ -144,7 +160,7 @@ class Projects:
                 )
             }
             for sample in (example, *additional):
-                if sample.get("docId") not in existing:
+                if sample.get("docId") not in existing and self.has_space(db, "demo"):
                     self.insert(db, sample["title"], sample, "demo")
 
     @contextmanager
@@ -175,14 +191,38 @@ class Projects:
         )
         return pid
 
+    @staticmethod
+    def project_limit(owner):
+        return 2 if owner == "demo" else 1
+
+    @classmethod
+    def has_space(cls, db, owner):
+        row = db.execute(
+            "SELECT COUNT(*) AS total FROM projects WHERE owner=? AND deleted_at IS NULL",
+            (owner,),
+        ).fetchone()
+        return row["total"] < cls.project_limit(owner)
+
+    @classmethod
+    def require_space(cls, db, owner):
+        if not cls.has_space(db, owner):
+            raise Problem(409, "Project limit reached. Upgrade on WhatsApp +919902376600. "
+                               "Support: manoj.officialmail@gmail.com")
+
     def create(self, title, plan, *, owner="demo"):
         with self.connect() as db:
+            # Serialize the final quota check across concurrent imports.
+            if self.database_url:
+                db.execute("SELECT pg_advisory_xact_lock(76431026, hashtext(?))", (owner,))
+            else:
+                db.execute("BEGIN IMMEDIATE")
+            self.require_space(db, owner)
             return self.insert(db, title, plan, owner)
 
     def listing(self, *, owner="demo"):
         with self.connect() as db:
             rows = db.execute(
-                "SELECT id,title,count,token IS NOT NULL AS published FROM projects WHERE owner=? ORDER BY updated DESC",
+                "SELECT id,title,count,version,token IS NOT NULL AS published FROM projects WHERE owner=? AND deleted_at IS NULL ORDER BY updated DESC",
                 (owner,),
             )
             return [dict(row) for row in rows]
@@ -190,7 +230,7 @@ class Projects:
     @staticmethod
     def find(db, pid, owner, suffix=""):
         row = db.execute(
-            "SELECT * FROM projects WHERE id=? AND owner=?" + suffix, (pid, owner)
+            "SELECT * FROM projects WHERE id=? AND owner=? AND deleted_at IS NULL" + suffix, (pid, owner)
         ).fetchone()
         if not row:
             raise Problem(404, "Project not found.")
@@ -219,7 +259,41 @@ class Projects:
                     409,
                     "This project changed in another window. Reload it before editing again.",
                 )
+            if action == "delete":
+                db.execute(
+                    "UPDATE projects SET deleted_at=?,token=NULL,version=version+1 WHERE id=? AND owner=?",
+                    (time.time_ns(), pid, owner),
+                )
+                return version + 1, None
             token = row["token"]
+            if action in ("rate", "north", "frontage"):
+                plan = json.loads(row["plan"])
+                value = payload.get("value")
+                if action == "north":
+                    if type(value) != int or not 0 <= value < 360:
+                        raise Problem(400, "Choose a north angle from 0 to 359 degrees.")
+                    plan["northDegrees"] = value
+                elif action == "frontage":
+                    uid = payload.get("plot")
+                    plot = next((p for p in plan["plots"] if p["uid"] == uid), None)
+                    if plot is None:
+                        raise Problem(404, "Plot not found.")
+                    choices = plan.setdefault("mainFrontages", {})
+                    if value is None:
+                        choices.pop(uid, None)
+                    elif type(value) == int and 0 <= value < len(plot["shape"][0]):
+                        choices[uid] = value
+                    else:
+                        raise Problem(400, "Choose a plot boundary.")
+                elif checked_rate(value):
+                    plan["pricePerSqFt"] = value
+                else:
+                    plan.pop("pricePerSqFt", None)
+                db.execute(
+                    "UPDATE projects SET plan=?,updated=?,version=version+1 WHERE id=? AND owner=?",
+                    (encode(plan), time.time_ns(), pid, owner),
+                )
+                return version + 1, token
             edits = json.loads(row["edits"])
             if action == "publish":
                 token = token or secrets.token_urlsafe(24)
@@ -272,6 +346,9 @@ class Projects:
             "edits": public_records(plan["plots"], edits),
         }
         if since is not None:
+            update["orientation"] = {"northDegrees": plan.get("northDegrees"),
+                                     "mainFrontages": plan.get("mainFrontages", {})}
+            update["pricePerSqFt"] = plan.get("pricePerSqFt", "")
             return update
         safe = {k: plan[k] for k in PUBLIC_PLAN if k in plan}
         safe["plots"] = [{k: p[k] for k in GEOMETRY} for p in plan["plots"]]

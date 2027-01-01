@@ -1254,18 +1254,7 @@ dialog.compare {
   height: 9px;
   border-radius: 3px;
 }
-.legend.customerLegend {
-  flex-wrap: wrap;
-  row-gap: 5px;
-  max-width: calc(100% - 330px);
-}
-.legend.customerLegend span {
-  display: inline-flex;
-}
 @media (max-width: 1020px) {
-  .legend.customerLegend {
-    max-width: 94%;
-  }
   .publishButton {
     min-width: 0;
     padding-inline: 10px;
@@ -1295,10 +1284,6 @@ dialog.compare {
   .projectHeader .eyebrow {
     font-size: 8px;
     letter-spacing: 0.5px;
-  }
-  .legend.customerLegend {
-    justify-content: center;
-    width: max-content;
   }
 }
 @media (max-width: 390px) {
@@ -1853,3 +1838,81 @@ button.issueNote:hover {
   width: 16px;
   flex: none;
 }
+
+.number.nearNumber, .currentPlotLabel {
+  color: white;
+  background: #17483e;
+  border-radius: 5px;
+  padding: 3px 6px;
+  pointer-events: none;
+}
+.currentPlotLabel {
+  position: absolute;
+  bottom: 18%;
+  left: 50%;
+  transform: translateX(-50%);
+  font-weight: 650;
+}
+
+.layoutCompass {
+  position: absolute;
+  z-index: 2;
+  width: 46px;
+  height: 46px;
+  display: grid;
+  place-items: center;
+  box-shadow: 0 1px 6px #143a3650;
+  border: 1px solid #b9ccc4;
+  left: 18px;
+  top: 38%;
+  padding: 8px;
+  border-radius: 50%;
+  background: white;
+  color: #17483e;
+  font-weight: 700;
+  pointer-events: none;
+}
+.layoutCompass[hidden], .mobileMinimize, .plotBar { display: none; }
+.layoutCompass::before {
+  content: '';
+  position: absolute;
+  inset: 3px;
+  background: #b63b26;
+  clip-path: polygon(50% 0, 66% 25%, 34% 25%);
+  transform: rotate(var(--bearing, 0deg));
+}
+@media (max-width: 690px) {
+  .layoutCompass { top: 112px; right: 12px; left: auto; }
+  .selection .proof > div { display: grid; grid-template-columns: max-content minmax(0, 1fr); }
+  .selection .proof > div > b { text-align: right; }
+  .desktopClose, .map .selection.minimized > :not(.plotBar) { display: none; }
+  .mobileMinimize { display: inline-flex; }
+  .selection.minimized, .map.near .selection.minimized { padding: 2px 8px; }
+  .selection.minimized .plotBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .plotBar button {
+    min-height: 42px;
+    padding: 0 6px;
+    font-size: 13px;
+    color: #115f51;
+    font-weight: 650;
+  }
+  .plotBar button:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .plotBar button:last-child { flex-shrink: 0; }
+}
+.northSetup {
+  position: absolute;
+  z-index: 4;
+  bottom: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(320px, 90%);
+  padding: 14px;
+}
+.northSetup label, .northSetup input { display: block; width: 100%; }
+.northSetup button { margin-left: 8px; }
+
+
